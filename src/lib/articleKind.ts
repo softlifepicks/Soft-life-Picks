@@ -9,7 +9,6 @@ export function isProductReviewArticle(article: Article): boolean {
     article.productId?.trim() ||
       article.productName?.trim() ||
       article.amazonUrl?.trim() ||
-      article.bestPick ||
       article.finalVerdict?.trim() ||
       article.whoShouldBuy?.trim() ||
       article.whoMightSkip?.trim() ||

@@ -14,6 +14,7 @@ import { ReadingTimeBadge } from '../components/ReadingTimeBadge';
 import { NewsletterSection } from '../components/NewsletterSection';
 import { WriterOfTheMonthCard } from '../components/WriterOfTheMonthCard';
 import { ScrollReveal } from '../components/ScrollReveal';
+import { AdSlot } from '../components/ads/AdSlot';
 
 export function HomePage() {
   const { categories, products, articles, articleStats, globalSettings, homepageSettings } =
@@ -203,6 +204,11 @@ export function HomePage() {
           </div>
         </section>
       )}
+
+      <AdSlot
+        placement="home-top"
+        containerClassName="max-w-6xl mx-auto px-5 sm:px-8 pt-10"
+      />
 
       {/* Featured Picks */}
       {homepageSettings.showFeaturedPicks &&
@@ -418,6 +424,11 @@ export function HomePage() {
 
       {/* Writer of the Month Spotlight */}
       <WriterOfTheMonthCard />
+
+      <AdSlot
+        placement="home-mid"
+        containerClassName="max-w-6xl mx-auto px-5 sm:px-8 pb-10"
+      />
 
       {/* Editor's Favorites */}
       {homepageSettings.showEditorsFavorites && editorsFavorites.length > 0 && (

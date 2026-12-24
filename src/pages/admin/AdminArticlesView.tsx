@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -73,7 +73,7 @@ import type {
   UserRole,
 } from '../../types/cms';
 import { isProductReviewArticle } from '../../lib/articleKind';
-import { RichTextEditor } from '../../components/admin/RichTextEditor';
+import { RichTextEditor, type RichTextEditorHandle } from '../../components/admin/RichTextEditor';
 import { LiveReviewPreviewPanel } from '../../components/admin/LiveReviewPreviewPanel';
 import { EditorialImage } from '../../components/EditorialImage';
 import { ConfirmDialog } from '../../components/admin/ConfirmDialog';
@@ -238,10 +238,34 @@ export function AdminArticlesView({
   const [savingTemplate, setSavingTemplate] = useState(false);
 
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
+  const [recentlyInsertedKey, setRecentlyInsertedKey] = useState<string | null>(null);
+  const [internalLinkQuery, setInternalLinkQuery] = useState('');
+  const [internalLinkFilter, setInternalLinkFilter] = useState<'all' | 'reviews' | 'products' | 'blog'>('all');
+  const editorHandleRef = useRef<RichTextEditorHandle | null>(null);
 
-  const mainCategories = categories.filter((c) => !c.parentSlug);
+  const mainCategories = useMemo(() => {
+    const scoped = categories.filter((c) => {
+      if (c.parentSlug) return false;
+      const catType = c.categoryType || 'all';
+      return isReviewMode ? catType !== 'blog' : catType !== 'reviews';
+    });
+    if (!isReviewMode) {
+      return [...scoped].sort((a, b) => {
+        const aBlog = a.categoryType === 'blog' ? 0 : 1;
+        const bBlog = b.categoryType === 'blog' ? 0 : 1;
+        if (aBlog !== bBlog) return aBlog - bBlog;
+        return a.sortOrder - b.sortOrder;
+      });
+    }
+    return scoped.sort((a, b) => a.sortOrder - b.sortOrder);
+  }, [categories, isReviewMode]);
+
   const subCategoriesFor = (mainSlug: string) =>
-    categories.filter((c) => c.parentSlug === mainSlug);
+    categories.filter((c) => {
+      if (c.parentSlug !== mainSlug) return false;
+      const catType = c.categoryType || 'all';
+      return isReviewMode ? catType !== 'blog' : catType !== 'reviews';
+    });
 
   useEffect(() => {
     fetchArticleTemplates().then((list) => setTemplates(list));
@@ -867,18 +891,37 @@ export function AdminArticlesView({
     }
   };
 
-  const insertInternalLink = (url: string, label: string) => {
+  const insertInternalLink = (url: string, label: string, itemKey?: string) => {
     if (!editing) return;
-    const safeLabel = label
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;');
-    const addition = `<p>Related edit: <a href="${url}">${safeLabel}</a></p>`;
-    updateEditing((prev) => ({
-      ...prev,
-      content: `${prev.content || ''}${addition}`,
-    }));
-    setSavedNotice(`Inserted internal link to "${label}" in article content.`);
+    if (editorHandleRef.current) {
+      const mode = editorHandleRef.current.insertLink(url, label, 'dofollow');
+      setIsDirty(true);
+      setSavedNotice(
+        mode === 'selection'
+          ? `Linked selected text to "${label}".`
+          : mode === 'cursor'
+          ? `Inserted link to "${label}" at cursor.`
+          : `Added link to "${label}" at the end of the article.`
+      );
+    } else {
+      const safeLabel = label
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+      const safeUrl = url.replace(/"/g, '&quot;');
+      const addition = `<p>Related: <a href="${safeUrl}">${safeLabel}</a></p>`;
+      updateEditing((prev) => ({
+        ...prev,
+        content: `${prev.content || ''}${addition}`,
+      }));
+      setSavedNotice(`Inserted internal link to "${label}" in article content.`);
+    }
+    if (itemKey) {
+      setRecentlyInsertedKey(itemKey);
+      window.setTimeout(() => {
+        setRecentlyInsertedKey((cur) => (cur === itemKey ? null : cur));
+      }, 1800);
+    }
   };
 
   const copyLinkUrl = (url: string) => {
@@ -934,24 +977,114 @@ export function AdminArticlesView({
       .map((t) => t.trim().toLowerCase())
       .filter(Boolean);
 
-    const internalArticleSuggestions = articles
-      .filter((a) => a.id !== editing.id && a.status === 'published')
+    const reviewByProductId = new Map<string, Article>();
+    articles.forEach((a) => {
+      if (a.productId && a.id !== editing.id) {
+        const existing = reviewByProductId.get(a.productId);
+        if (!existing || (existing.status !== 'published' && a.status === 'published')) {
+          reviewByProductId.set(a.productId, a);
+        }
+      }
+    });
+
+    type InternalLinkCandidate = {
+      key: string;
+      kind: 'review' | 'blog' | 'product';
+      title: string;
+      subtitle: string;
+      url: string;
+      badge: string;
+      status?: ArticleStatus;
+      score: number;
+    };
+
+    const q = internalLinkQuery.trim().toLowerCase();
+    const editingTagsLower = new Set(editingTags);
+
+    const articleCandidates: InternalLinkCandidate[] = articles
+      .filter((a) => a.id !== editing.id)
       .map((a) => {
-        let score = 0;
+        const isRev = isProductReviewArticle(a);
+        const kind: 'review' | 'blog' = isRev ? 'review' : 'blog';
+        const url = getArticleUrl(a);
+        let score = a.status === 'published' ? 2 : 0;
         if (a.categorySlug === editing.categorySlug) score += 3;
         if (editing.subcategorySlug && a.subcategorySlug === editing.subcategorySlug) score += 4;
         (a.tags || []).forEach((t) => {
-          if (editingTags.includes(t.toLowerCase())) score += 2;
+          if (editingTagsLower.has(t.toLowerCase())) score += 2;
         });
-        return { article: a, score };
+        return {
+          key: `art-${a.id}`,
+          kind,
+          title: a.title || 'Untitled',
+          subtitle: a.subcategorySlug
+            ? `${a.categorySlug} / ${a.subcategorySlug}`
+            : a.categorySlug || '',
+          url,
+          badge: isRev ? 'Review' : 'Blog',
+          status: a.status,
+          score,
+          searchText: `${a.title} ${a.slug} ${a.productName || ''} ${a.categorySlug} ${a.subcategorySlug || ''} ${(a.tags || []).join(' ')}`.toLowerCase(),
+        };
       })
-      .filter((x) => x.score > 0)
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 4);
+      .filter((item) => {
+        if (internalLinkFilter === 'reviews' && item.kind !== 'review') return false;
+        if (internalLinkFilter === 'blog' && item.kind !== 'blog') return false;
+        if (internalLinkFilter === 'products') return false;
+        if (q) return item.searchText.includes(q);
+        return true;
+      })
+      .sort((a, b) => b.score - a.score);
 
-    const relatedCategoryProductLinks = products
-      .filter((p) => p.categorySlug === editing.categorySlug && p.id !== editing.productId)
-      .slice(0, 2);
+    const productCandidates: InternalLinkCandidate[] = products
+      .map((p) => {
+        const linkedReview = reviewByProductId.get(p.id);
+        const catUrl = p.subcategorySlug
+          ? `/${p.categorySlug}/${p.subcategorySlug}`
+          : `/${p.categorySlug}`;
+        const url = linkedReview ? getArticleUrl(linkedReview) : catUrl;
+        let score = linkedReview ? 3 : 1;
+        if (p.categorySlug === editing.categorySlug) score += 3;
+        if (editing.subcategorySlug && p.subcategorySlug === editing.subcategorySlug) score += 3;
+        if (p.id === editing.productId) score -= 5;
+        return {
+          key: `prod-${p.id}`,
+          kind: 'product' as const,
+          title: p.name,
+          subtitle: linkedReview
+            ? `Links to review: ${linkedReview.title}`
+            : `${p.brand ? `${p.brand} · ` : ''}Category page`,
+          url,
+          badge: linkedReview ? 'Product · Review' : 'Product · Category',
+          status: linkedReview?.status,
+          score,
+          searchText: `${p.name} ${p.brand || ''} ${p.categorySlug} ${p.subcategorySlug || ''} ${linkedReview?.title || ''} ${linkedReview?.slug || ''}`.toLowerCase(),
+        };
+      })
+      .filter((item) => {
+        if (internalLinkFilter === 'reviews' || internalLinkFilter === 'blog') return false;
+        if (q) return item.searchText.includes(q);
+        return true;
+      })
+      .sort((a, b) => b.score - a.score);
+
+    const internalLinkResults: InternalLinkCandidate[] = q
+      ? [...articleCandidates, ...productCandidates]
+          .sort((a, b) => b.score - a.score)
+          .slice(0, 15)
+      : internalLinkFilter === 'products'
+      ? productCandidates.slice(0, 12)
+      : internalLinkFilter === 'reviews' || internalLinkFilter === 'blog'
+      ? articleCandidates.slice(0, 12)
+      : [
+          ...articleCandidates.filter((a) => a.score > 2).slice(0, 4),
+          ...productCandidates.filter((p) => p.score > 1).slice(0, 3),
+        ].slice(0, 7);
+
+    const displayedInternalLinks: InternalLinkCandidate[] =
+      !q && internalLinkResults.length === 0
+        ? [...articleCandidates.slice(0, 4), ...productCandidates.slice(0, 3)]
+        : internalLinkResults;
 
     return (
       <form
@@ -1237,6 +1370,7 @@ export function AdminArticlesView({
                 onChange={(content) => updateEditing((prev) => ({ ...prev, content }))}
                 mediaItems={mediaItems}
                 onMediaUploaded={onRefresh}
+                editorHandleRef={editorHandleRef}
               />
               <p className="mt-3 text-xs tracking-[0.01em] text-[#8A8078]">
                 Heading 2 and Heading 3 blocks automatically generate the article Table of Contents.
@@ -1622,34 +1756,36 @@ export function AdminArticlesView({
                 )}
               </div>
 
-              <div>
-                <label className="block text-xs font-medium text-[#5E5751] mb-1.5">
-                  Related catalog product
-                </label>
-                <select
-                  value={editing.productId || ''}
-                  onChange={(e) => {
-                    const p = products.find((item) => item.id === e.target.value);
-                    updateEditing((prev) => ({
-                      ...prev,
-                      productId: p?.id || '',
-                      productName: p?.name || '',
-                      amazonUrl: p?.amazonUrl || prev.amazonUrl,
-                      affiliateLinkId: p?.affiliateLinkId || prev.affiliateLinkId,
-                      productRating: p?.rating ?? prev.productRating,
-                      featuredImage: prev.featuredImage || p?.image || '',
-                    }));
-                  }}
-                  className="w-full px-4 py-2 bg-white border border-[#E6DCD4] rounded-full text-xs text-[#34312F] focus:outline-none focus:border-[#A56572]"
-                >
-                  <option value="">None / Editorial Essay</option>
-                  {products.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              {isReviewMode && (
+                <div>
+                  <label className="block text-xs font-medium text-[#5E5751] mb-1.5">
+                    Related catalog product
+                  </label>
+                  <select
+                    value={editing.productId || ''}
+                    onChange={(e) => {
+                      const p = products.find((item) => item.id === e.target.value);
+                      updateEditing((prev) => ({
+                        ...prev,
+                        productId: p?.id || '',
+                        productName: p?.name || '',
+                        amazonUrl: p?.amazonUrl || prev.amazonUrl,
+                        affiliateLinkId: p?.affiliateLinkId || prev.affiliateLinkId,
+                        productRating: p?.rating ?? prev.productRating,
+                        featuredImage: prev.featuredImage || p?.image || '',
+                      }));
+                    }}
+                    className="w-full px-4 py-2 bg-white border border-[#E6DCD4] rounded-full text-xs text-[#34312F] focus:outline-none focus:border-[#A56572]"
+                  >
+                    <option value="">None / Editorial Essay</option>
+                    {products.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               <div className="space-y-3">
                 <div className="grid grid-cols-3 gap-2.5">
@@ -2104,86 +2240,135 @@ export function AdminArticlesView({
               </ul>
             </section>
 
-            {/* 4. Internal Linking Recommendations */}
-            {(internalArticleSuggestions.length > 0 || relatedCategoryProductLinks.length > 0) && (
-              <section className="bg-white border border-[#E5DBD1] rounded-3xl p-6 sm:p-7 space-y-4">
-                <div className="flex items-center gap-2">
-                  <Link2 className="w-4 h-4 text-[#A56572]" />
-                  <h2 className="font-serif text-xl font-semibold text-[#34312F] tracking-[-0.01em]">
-                    Internal Linking Ideas
-                  </h2>
+            {/* 4. Internal Linking Search & Recommendations */}
+            <section className="bg-white border border-[#E5DBD1] rounded-3xl p-6 sm:p-7 space-y-4">
+              <div className="flex items-center gap-2">
+                <Link2 className="w-4 h-4 text-[#A56572]" />
+                <h2 className="font-serif text-xl font-semibold text-[#34312F] tracking-[-0.01em]">
+                  Internal Linking
+                </h2>
+              </div>
+              <p className="text-xs text-[#7B736C] leading-relaxed">
+                Search products, reviews, or blog posts. Select text in the editor first to wrap it as a link, or click Insert Link to place it at your cursor.
+              </p>
+
+              {/* Search Input */}
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-[#8A8078] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={internalLinkQuery}
+                  onChange={(e) => setInternalLinkQuery(e.target.value)}
+                  placeholder="Search reviews, products, or blog posts..."
+                  className="w-full pl-8 pr-8 py-2 bg-[#FAF7F4] border border-[#E5DBD1] rounded-full text-xs text-[#34312F] placeholder:text-[#9A9088] focus:outline-none focus:border-[#A56572] focus:bg-white transition-colors"
+                />
+                {internalLinkQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setInternalLinkQuery('')}
+                    aria-label="Clear internal link search"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#8A8078] hover:text-[#34312F] cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {/* Filter Tabs */}
+              <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Filter internal link targets">
+                {(
+                  [
+                    { id: 'all', label: 'All' },
+                    { id: 'reviews', label: 'Reviews' },
+                    { id: 'products', label: 'Products' },
+                    { id: 'blog', label: 'Blog' },
+                  ] as const
+                ).map((tab) => {
+                  const active = internalLinkFilter === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setInternalLinkFilter(tab.id)}
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[#A56572] text-white'
+                          : 'bg-[#FAF7F4] border border-[#E5DBD1] text-[#5E5751] hover:border-[#C9A98F]'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Results */}
+              {displayedInternalLinks.length > 0 ? (
+                <div className="space-y-2 max-h-80 overflow-y-auto pr-0.5">
+                  {displayedInternalLinks.map((item) => {
+                    const isInserted = recentlyInsertedKey === item.key;
+                    const badgeClasses =
+                      item.kind === 'product'
+                        ? 'bg-[#F2ECE3] text-[#7A614A]'
+                        : item.kind === 'review'
+                        ? 'bg-[#F4E8E5] text-[#A56572]'
+                        : 'bg-[#ECEFF3] text-[#4E5D6C]';
+                    return (
+                      <div
+                        key={item.key}
+                        className="p-2.5 bg-[#FAF7F4] border border-[#EAE1D8] rounded-xl space-y-1.5"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <p className="text-xs font-medium text-[#34312F] line-clamp-2 leading-snug">
+                            {item.title}
+                          </p>
+                          <span
+                            className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-medium whitespace-nowrap ${badgeClasses}`}
+                          >
+                            {item.badge}
+                          </span>
+                        </div>
+                        <p className="text-[10px] text-[#8A8078] truncate" title={item.url}>
+                          {item.status && item.status !== 'published' ? `[${item.status}] · ` : ''}
+                          {item.url}
+                        </p>
+                        <div className="flex items-center gap-2 text-[11px] pt-0.5">
+                          <button
+                            type="button"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => insertInternalLink(item.url, item.title, item.key)}
+                            className="inline-flex items-center gap-1 text-[#A56572] font-medium hover:underline cursor-pointer"
+                          >
+                            {isInserted ? (
+                              <>
+                                <Check className="w-3 h-3" />
+                                <span>Inserted</span>
+                              </>
+                            ) : (
+                              <span>+ Insert Link</span>
+                            )}
+                          </button>
+                          <span aria-hidden="true" className="text-[#CBBFB4]">·</span>
+                          <button
+                            type="button"
+                            onClick={() => copyLinkUrl(item.url)}
+                            className="text-[#6B645E] hover:text-[#34312F] cursor-pointer"
+                          >
+                            {copiedUrl === item.url ? 'Copied' : 'Copy Path'}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
-                <p className="text-xs text-[#7B736C] leading-relaxed">
-                  Insert contextually matching guides and category pages into your article.
+              ) : (
+                <p className="text-xs text-[#8A8078] py-4 text-center bg-[#FAF7F4] border border-dashed border-[#E5DBD1] rounded-xl">
+                  No matching products, reviews, or blog posts found.
                 </p>
-
-                <div className="space-y-2">
-                  {internalArticleSuggestions.map(({ article: rel }) => {
-                    const url = getArticleUrl(rel);
-                    return (
-                      <div
-                        key={rel.id}
-                        className="p-2.5 bg-[#FAF7F4] border border-[#EAE1D8] rounded-xl space-y-1.5"
-                      >
-                        <p className="text-xs font-medium text-[#34312F] line-clamp-1">
-                          {rel.title}
-                        </p>
-                        <div className="flex items-center gap-2 text-[11px]">
-                          <button
-                            type="button"
-                            onClick={() => insertInternalLink(url, rel.title)}
-                            className="text-[#A56572] font-medium hover:underline cursor-pointer"
-                          >
-                            + Insert Link
-                          </button>
-                          <span aria-hidden="true" className="text-[#CBBFB4]">·</span>
-                          <button
-                            type="button"
-                            onClick={() => copyLinkUrl(url)}
-                            className="text-[#6B645E] hover:text-[#34312F] cursor-pointer"
-                          >
-                            {copiedUrl === url ? 'Copied' : 'Copy Path'}
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-
-                  {relatedCategoryProductLinks.map((prod) => {
-                    const catUrl = prod.subcategorySlug
-                      ? `/${prod.categorySlug}/${prod.subcategorySlug}`
-                      : `/${prod.categorySlug}`;
-                    return (
-                      <div
-                        key={prod.id}
-                        className="p-2.5 bg-[#FAF7F4] border border-[#EAE1D8] rounded-xl space-y-1.5"
-                      >
-                        <p className="text-xs font-medium text-[#34312F] line-clamp-1">
-                          {prod.name} (Catalog)
-                        </p>
-                        <div className="flex items-center gap-2 text-[11px]">
-                          <button
-                            type="button"
-                            onClick={() => insertInternalLink(catUrl, prod.name)}
-                            className="text-[#A56572] font-medium hover:underline cursor-pointer"
-                          >
-                            + Insert Link
-                          </button>
-                          <span aria-hidden="true" className="text-[#CBBFB4]">·</span>
-                          <button
-                            type="button"
-                            onClick={() => copyLinkUrl(catUrl)}
-                            className="text-[#6B645E] hover:text-[#34312F] cursor-pointer"
-                          >
-                            {copiedUrl === catUrl ? 'Copied' : 'Copy Category Path'}
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </section>
-            )}
+              )}
+            </section>
           </aside>
             </div>
           </div>

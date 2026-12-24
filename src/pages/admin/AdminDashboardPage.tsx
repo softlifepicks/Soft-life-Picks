@@ -58,6 +58,9 @@ const AdminSeoView = lazy(() =>
 const AdminAffiliateView = lazy(() =>
   import('./AdminAffiliateView').then((m) => ({ default: m.AdminAffiliateView }))
 );
+const AdminAdsView = lazy(() =>
+  import('./AdminAdsView').then((m) => ({ default: m.AdminAdsView }))
+);
 const AdminCommentsView = lazy(() =>
   import('./AdminCommentsView').then((m) => ({ default: m.AdminCommentsView }))
 );
@@ -140,7 +143,9 @@ export function AdminDashboardPage() {
   }, [authReady, role, rawSection, section, location.pathname, navigate]);
 
   const [selectedArticleId, setSelectedArticleId] = useState<string | null>(null);
-  const [createTarget, setCreateTarget] = useState<'reviews' | 'blog' | 'products' | 'categories' | null>(null);
+  const [createTarget, setCreateTarget] = useState<
+    'reviews' | 'blog' | 'products' | 'categories' | 'blog-categories' | null
+  >(null);
   const [initialStatusFilter, setInitialStatusFilter] = useState<ArticleStatus | undefined>(undefined);
   const [initialCommentFilter, setInitialCommentFilter] = useState<CommentQueueFilter | undefined>(undefined);
   const [initialMessageFilter, setInitialMessageFilter] = useState<'unread' | undefined>(undefined);
@@ -268,7 +273,9 @@ export function AdminDashboardPage() {
     setSection(target);
   };
 
-  const handleDirectCreate = (target: 'reviews' | 'blog' | 'products' | 'categories') => {
+  const handleDirectCreate = (
+    target: 'reviews' | 'blog' | 'products' | 'categories' | 'blog-categories'
+  ) => {
     setSelectedArticleId(null);
     setCreateTarget(target);
     setSection(target);
@@ -421,9 +428,25 @@ export function AdminDashboardPage() {
 
         {section === 'categories' && (role === 'super_admin' || role === 'editor') && (
           <AdminCategoriesView
+            key="categories"
+            scope="all"
             categories={categories}
             mediaItems={mediaItems}
+            articles={adminArticles}
             initialCreate={createTarget === 'categories'}
+            onClearInitialCreate={() => setCreateTarget(null)}
+            onRefresh={handleRefreshAll}
+          />
+        )}
+
+        {section === 'blog-categories' && (role === 'super_admin' || role === 'editor') && (
+          <AdminCategoriesView
+            key="blog-categories"
+            scope="blog"
+            categories={categories}
+            mediaItems={mediaItems}
+            articles={adminArticles}
+            initialCreate={createTarget === 'blog-categories'}
             onClearInitialCreate={() => setCreateTarget(null)}
             onRefresh={handleRefreshAll}
           />
@@ -462,6 +485,13 @@ export function AdminDashboardPage() {
             links={affiliateLinks}
             products={products}
             onRefresh={handleRefreshAll}
+          />
+        )}
+
+        {section === 'ads' && (role === 'super_admin' || role === 'editor') && cmsUser && (
+          <AdminAdsView
+            currentUserId={cmsUser.uid}
+            role={role}
           />
         )}
 

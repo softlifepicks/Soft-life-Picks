@@ -8,6 +8,7 @@ import { smoothScrollToTop } from '../lib/smoothScroll';
 import { prefetchRoute } from '../lib/routePrefetch';
 import { ScrollToTopButton } from './ScrollToTopButton';
 import { ThemeToggleButton } from './ThemeToggleButton';
+import { AdSlot } from './ads/AdSlot';
 
 const WishlistDrawer = lazy(() =>
   import('./WishlistDrawer').then((m) => ({ default: m.WishlistDrawer }))
@@ -301,6 +302,11 @@ export function PublicLayout({ children }: { children: React.ReactNode }) {
       <main key={location.pathname} className="flex-1 page-transition">
         {children}
       </main>
+
+      <AdSlot
+        placement="global-footer"
+        containerClassName="max-w-6xl mx-auto px-5 sm:px-8 pt-10"
+      />
 
       <footer className="bg-[#F4ECE7] border-t border-[#E8DDD4] mt-20">
         <div className="max-w-6xl mx-auto px-5 sm:px-8 py-14">

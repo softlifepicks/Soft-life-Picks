@@ -56,7 +56,7 @@ interface AdminDashboardViewProps {
     section: AdminSection,
     opts?: { statusFilter?: ArticleStatus; commentFilter?: 'pending' | 'unanswered'; messageFilter?: 'unread' }
   ) => void;
-  onCreate: (section: 'reviews' | 'blog' | 'products' | 'categories') => void;
+  onCreate: (section: 'reviews' | 'blog' | 'products' | 'categories' | 'blog-categories') => void;
   onEditArticle?: (articleId: string) => void;
   onRefresh: () => Promise<void>;
 }
@@ -711,6 +711,14 @@ export function AdminDashboardView({
             >
               <FolderTree className="w-3.5 h-3.5 text-[#8C715B]" />
               <span>Categories &amp; Subcategories</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('blog-categories')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-[#E6DCD4] rounded-lg text-[#34312F] hover:border-[#A56572] cursor-pointer"
+            >
+              <FolderTree className="w-3.5 h-3.5 text-[#A56572]" />
+              <span>Blog Categories</span>
             </button>
             <button
               type="button"

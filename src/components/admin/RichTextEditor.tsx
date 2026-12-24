@@ -28,11 +28,16 @@ import { sanitizeEditorialHtml } from '../../lib/sanitizeHtml';
 import { isSafeHttpUrl } from '../../lib/seo';
 import type { MediaItem } from '../../types/cms';
 
+export interface RichTextEditorHandle {
+  insertLink: (url: string, label: string, relMode?: LinkRelMode) => 'selection' | 'cursor' | 'appended';
+}
+
 interface RichTextEditorProps {
   value: string;
   onChange: (next: string) => void;
   mediaItems: MediaItem[];
   onMediaUploaded?: () => Promise<void>;
+  editorHandleRef?: React.MutableRefObject<RichTextEditorHandle | null>;
 }
 
 type ActivePanel = null | 'link' | 'image' | 'affiliate' | 'table';
@@ -70,6 +75,7 @@ export function RichTextEditor({
   onChange,
   mediaItems,
   onMediaUploaded,
+  editorHandleRef,
 }: RichTextEditorProps) {
   const editorRef = useRef<HTMLDivElement | null>(null);
   const savedRangeRef = useRef<Range | null>(null);
@@ -265,6 +271,85 @@ export function RichTextEditor({
     saveSelection();
     syncHtmlFromDom();
   };
+
+  useEffect(() => {
+    if (!editorHandleRef) return;
+    const escapeHtml = (str: string) =>
+      str
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+
+    editorHandleRef.current = {
+      insertLink: (rawUrl: string, rawLabel: string, relMode: LinkRelMode = 'dofollow') => {
+        const trimmedUrl = (rawUrl || '').trim();
+        const isExternal = /^https?:\/\//i.test(trimmedUrl);
+        const safeUrl = escapeHtml(trimmedUrl);
+        const safeFallback = escapeHtml((rawLabel || trimmedUrl).trim());
+        const rel = buildRelAttr(relMode, isExternal);
+        const relAttr = rel ? ` rel="${rel}"` : '';
+        const targetAttr = isExternal ? ' target="_blank"' : '';
+
+        if (sourceMode) {
+          const snippet = `<p>Related: <a href="${safeUrl}"${relAttr}${targetAttr}>${safeFallback}</a></p>`;
+          const next = `${value || ''}\n${snippet}`;
+          lastEmittedRef.current = next;
+          onChange(next);
+          return 'appended';
+        }
+
+        const el = editorRef.current;
+        if (!el) return 'appended';
+
+        const hadSavedRange = Boolean(
+          savedRangeRef.current && el.contains(savedRangeRef.current.commonAncestorContainer)
+        );
+        const activeSel = window.getSelection();
+        const hadLiveRange = Boolean(
+          activeSel && activeSel.rangeCount > 0 && el.contains(activeSel.getRangeAt(0).commonAncestorContainer)
+        );
+
+        if (!hadSavedRange && !hadLiveRange) {
+          const snippet = `<p>Related: <a href="${safeUrl}"${relAttr}${targetAttr}>${safeFallback}</a></p>`;
+          el.insertAdjacentHTML('beforeend', snippet);
+          syncHtmlFromDom();
+          el.focus();
+          return 'appended';
+        }
+
+        restoreSelection();
+        const sel = window.getSelection();
+        const selectedText =
+          sel && sel.rangeCount > 0 && el.contains(sel.anchorNode) ? sel.toString().trim() : '';
+
+        if (selectedText) {
+          const html = `<a href="${safeUrl}"${relAttr}${targetAttr}>${escapeHtml(selectedText)}</a>`;
+          const ok = document.execCommand('insertHTML', false, html);
+          if (!ok) {
+            el.insertAdjacentHTML('beforeend', `<p>${html}</p>`);
+          }
+          saveSelection();
+          syncHtmlFromDom();
+          return 'selection';
+        }
+
+        const html = `<a href="${safeUrl}"${relAttr}${targetAttr}>${safeFallback}</a> `;
+        const ok = document.execCommand('insertHTML', false, html);
+        if (!ok) {
+          el.insertAdjacentHTML('beforeend', `<p>Related: ${html}</p>`);
+        }
+        saveSelection();
+        syncHtmlFromDom();
+        return 'cursor';
+      },
+    };
+
+    return () => {
+      editorHandleRef.current = null;
+    };
+  });
 
   const openPanel = (panel: ActivePanel, forceOpen = false) => {
     saveSelection();

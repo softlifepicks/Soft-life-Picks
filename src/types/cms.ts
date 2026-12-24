@@ -22,6 +22,8 @@ export interface RoleAssignment {
   updatedAt?: unknown;
 }
 
+export type CategoryScope = 'all' | 'reviews' | 'blog';
+
 export interface Category {
   id: string;
   name: string;
@@ -29,7 +31,8 @@ export interface Category {
   description: string;
   bannerImage?: string;
   bannerAlt?: string;
-  parentSlug: string; // '' for top-level, or 'beauty' | 'fashion' | 'home-decor'
+  parentSlug: string; // '' for top-level, or parent category slug
+  categoryType?: CategoryScope; // defaults to 'all' for backwards compatibility
   seoTitle?: string;
   seoDescription?: string;
   sortOrder: number;

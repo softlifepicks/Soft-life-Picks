@@ -23,6 +23,7 @@ import { buildPublicAuthorsDirectory } from '../lib/authors';
 import { ReadingTimeBadge } from '../components/ReadingTimeBadge';
 import { NewsletterSection } from '../components/NewsletterSection';
 import { ScrollReveal } from '../components/ScrollReveal';
+import { AdSlot } from '../components/ads/AdSlot';
 
 const BLOG_PAGE_SIZE = 6;
 
@@ -121,14 +122,22 @@ export function BlogPage() {
   }, [articles, globalSettings, selectedTag, selectedAuthor, query]);
 
   const topCategories = useMemo(
-    () => categories.filter((c) => !c.parentSlug).sort((a, b) => a.sortOrder - b.sortOrder),
+    () =>
+      categories
+        .filter((c) => !c.parentSlug && (c.categoryType || 'all') !== 'reviews')
+        .sort((a, b) => {
+          const aBlog = a.categoryType === 'blog' ? 0 : 1;
+          const bBlog = b.categoryType === 'blog' ? 0 : 1;
+          if (aBlog !== bBlog) return aBlog - bBlog;
+          return a.sortOrder - b.sortOrder;
+        }),
     [categories]
   );
 
   const subcategoriesByParent = useMemo(() => {
     const map = new Map<string, typeof categories>();
     categories
-      .filter((c) => Boolean(c.parentSlug))
+      .filter((c) => Boolean(c.parentSlug) && (c.categoryType || 'all') !== 'reviews')
       .sort((a, b) => a.sortOrder - b.sortOrder)
       .forEach((sub) => {
         const list = map.get(sub.parentSlug) || [];
@@ -507,6 +516,16 @@ export function BlogPage() {
         </div>
       </section>
 
+      <AdSlot
+        placement="blog-home-top"
+        subcategoryKey={
+          selectedCategory !== 'all' && selectedSubcategory !== 'all'
+            ? `${selectedCategory}/${selectedSubcategory}`
+            : undefined
+        }
+        containerClassName="max-w-6xl mx-auto px-5 sm:px-8 pt-10"
+      />
+
       {/* Trending Articles + Editor's Picks */}
       {!hasFilters && blogArticles.length > 1 && (
         <section className="max-w-6xl mx-auto px-5 sm:px-8 pt-14 space-y-14">
@@ -584,6 +603,16 @@ export function BlogPage() {
           )}
         </section>
       )}
+
+      <AdSlot
+        placement="blog-home-mid"
+        subcategoryKey={
+          selectedCategory !== 'all' && selectedSubcategory !== 'all'
+            ? `${selectedCategory}/${selectedSubcategory}`
+            : undefined
+        }
+        containerClassName="max-w-6xl mx-auto px-5 sm:px-8 pt-10"
+      />
 
       {/* Category, Subcategory & Tag Navigation + Latest Articles Feed */}
       <section id="blog-results" className="max-w-6xl mx-auto px-5 sm:px-8 py-14 space-y-8">

@@ -9,6 +9,7 @@ import { PublicLayout } from '../components/PublicLayout';
 import { AuthorProfileCard } from '../components/AuthorProfileCard';
 import { NewsletterSection } from '../components/NewsletterSection';
 import { ScrollReveal } from '../components/ScrollReveal';
+import { AdSlot } from '../components/ads/AdSlot';
 
 type SpecialtyFilter = 'all' | 'reviews' | 'blog';
 
@@ -233,6 +234,11 @@ export function AuthorsDirectoryPage() {
           </div>
         </div>
       </section>
+
+      <AdSlot
+        placement="author-page-banner"
+        containerClassName="max-w-6xl mx-auto px-5 sm:px-8 pt-10"
+      />
 
       {/* Authors Grid */}
       <section className="max-w-6xl mx-auto px-5 sm:px-8 py-14">

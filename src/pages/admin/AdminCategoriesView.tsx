@@ -9,18 +9,27 @@ import {
 } from '../../lib/imageFormats';
 import { uploadImageFile } from '../../lib/mediaUpload';
 import { slugify } from '../../lib/seo';
-import type { Category, MediaItem } from '../../types/cms';
+import { isProductReviewArticle } from '../../lib/articleKind';
+import type { Article, Category, CategoryScope, MediaItem } from '../../types/cms';
 import { ConfirmDialog } from '../../components/admin/ConfirmDialog';
 
 interface AdminCategoriesViewProps {
   categories: Category[];
   mediaItems: MediaItem[];
+  articles?: Article[];
+  scope?: 'all' | 'blog';
   initialCreate?: boolean;
   onClearInitialCreate?: () => void;
   onRefresh: () => Promise<void>;
 }
 
-const emptyCategory = (): Category => ({
+const SCOPE_LABELS: Record<CategoryScope, string> = {
+  all: 'Shared (Both)',
+  reviews: 'Reviews Only',
+  blog: 'Blog Only',
+};
+
+const emptyCategory = (defaultType: CategoryScope = 'all'): Category => ({
   id: makeId('cat'),
   name: '',
   slug: '',
@@ -28,6 +37,7 @@ const emptyCategory = (): Category => ({
   bannerImage: '',
   bannerAlt: '',
   parentSlug: '',
+  categoryType: defaultType,
   seoTitle: '',
   seoDescription: '',
   sortOrder: 40,
@@ -36,11 +46,17 @@ const emptyCategory = (): Category => ({
 export function AdminCategoriesView({
   categories,
   mediaItems,
+  articles = [],
+  scope = 'all',
   initialCreate,
   onClearInitialCreate,
   onRefresh,
 }: AdminCategoriesViewProps) {
+  const isBlogScope = scope === 'blog';
+  const defaultType: CategoryScope = isBlogScope ? 'blog' : 'all';
+
   const [search, setSearch] = useState('');
+  const [scopeFilter, setScopeFilter] = useState<'default' | 'all' | 'blog' | 'reviews' | 'shared'>('default');
   const [editing, setEditing] = useState<Category | null>(null);
   const [isNew, setIsNew] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -51,26 +67,79 @@ export function AdminCategoriesView({
   const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
+    setScopeFilter('default');
+  }, [scope]);
+
+  useEffect(() => {
     if (!initialCreate) return;
-    setEditing(emptyCategory());
+    setEditing(emptyCategory(defaultType));
     setIsNew(true);
     setError(null);
     onClearInitialCreate?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialCreate]);
+  }, [initialCreate, defaultType]);
 
-  const topCategories = categories.filter((c) => !c.parentSlug);
+  const blogArticles = useMemo(
+    () => articles.filter((a) => !isProductReviewArticle(a)),
+    [articles]
+  );
+
+  const blogCountBySlug = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const art of blogArticles) {
+      if (art.categorySlug) map.set(art.categorySlug, (map.get(art.categorySlug) || 0) + 1);
+      if (art.subcategorySlug) map.set(art.subcategorySlug, (map.get(art.subcategorySlug) || 0) + 1);
+    }
+    return map;
+  }, [blogArticles]);
+
+  const scopedCategories = useMemo(() => {
+    return categories.filter((c) => {
+      const catType: CategoryScope = c.categoryType || 'all';
+      if (scopeFilter === 'all') return true;
+      if (scopeFilter === 'blog') return catType === 'blog';
+      if (scopeFilter === 'reviews') return catType === 'reviews';
+      if (scopeFilter === 'shared') return catType === 'all';
+      // Default view per section
+      return isBlogScope ? catType !== 'reviews' : catType !== 'blog';
+    });
+  }, [categories, isBlogScope, scopeFilter]);
+
+  const topCategories = useMemo(
+    () =>
+      categories.filter((c) => {
+        if (c.parentSlug) return false;
+        const catType: CategoryScope = c.categoryType || 'all';
+        const editingType: CategoryScope = editing?.categoryType || defaultType;
+        if (editingType === 'blog') return catType !== 'reviews';
+        if (editingType === 'reviews') return catType !== 'blog';
+        return true;
+      }),
+    [categories, defaultType, editing?.categoryType]
+  );
+
+  const blogOnlyCount = useMemo(
+    () => categories.filter((c) => c.categoryType === 'blog').length,
+    [categories]
+  );
 
   const filteredCategories = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return categories;
-    return categories.filter(
-      (c) =>
-        c.name.toLowerCase().includes(q) ||
-        c.slug.toLowerCase().includes(q) ||
-        c.parentSlug.toLowerCase().includes(q)
-    );
-  }, [categories, search]);
+    const list = !q
+      ? scopedCategories
+      : scopedCategories.filter(
+          (c) =>
+            c.name.toLowerCase().includes(q) ||
+            c.slug.toLowerCase().includes(q) ||
+            c.parentSlug.toLowerCase().includes(q)
+        );
+    return [...list].sort((a, b) => {
+      const aBlog = a.categoryType === 'blog' ? 0 : 1;
+      const bBlog = b.categoryType === 'blog' ? 0 : 1;
+      if (isBlogScope && aBlog !== bBlog) return aBlog - bBlog;
+      return a.sortOrder - b.sortOrder;
+    });
+  }, [isBlogScope, scopedCategories, search]);
 
   const handleBannerUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -175,15 +244,19 @@ export function AdminCategoriesView({
     <div className="space-y-6 max-w-5xl">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="font-serif text-3xl font-semibold text-[#34312F]">Categories</h1>
+          <h1 className="font-serif text-3xl font-semibold text-[#34312F]">
+            {isBlogScope ? 'Blog Categories' : 'Categories'}
+          </h1>
           <p className="text-sm text-[#6B645E] mt-1">
-            Create, edit, organize, or remove top-level categories and subcategories ({categories.length} total).
+            {isBlogScope
+              ? `Organize dedicated blog post categories and subcategories (${blogOnlyCount} blog-only · ${blogArticles.length} blog posts).`
+              : `Create, edit, organize, or remove top-level categories and subcategories (${categories.length} total).`}
           </p>
         </div>
         <button
           type="button"
           onClick={() => {
-            setEditing(emptyCategory());
+            setEditing(emptyCategory(defaultType));
             setIsNew(true);
             setError(null);
             setNotice(null);
@@ -191,7 +264,7 @@ export function AdminCategoriesView({
           className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#34312F] hover:bg-[#4B4643] text-white text-sm font-medium rounded-lg cursor-pointer"
         >
           <Plus className="w-4 h-4" />
-          <span>Add Category</span>
+          <span>{isBlogScope ? 'Add Blog Category' : 'Add Category'}</span>
         </button>
       </div>
 
@@ -230,7 +303,7 @@ export function AdminCategoriesView({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div>
               <label className="block text-xs font-medium text-[#5E5751] mb-1">Name *</label>
               <input
@@ -288,6 +361,22 @@ export function AdminCategoriesView({
                   .map((c) => (
                     <option key={c.id} value={c.slug}>{c.name}</option>
                   ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#5E5751] mb-1">Use For</label>
+              <select
+                value={editing.categoryType || 'all'}
+                onChange={(e) =>
+                  setEditing((prev) =>
+                    prev ? { ...prev, categoryType: e.target.value as CategoryScope } : prev
+                  )
+                }
+                className="w-full px-3 py-2 border border-[#DFD5CA] rounded-lg text-sm"
+              >
+                <option value="blog">Blog Posts Only</option>
+                <option value="reviews">Product Reviews Only</option>
+                <option value="all">Shared (Reviews &amp; Blog)</option>
               </select>
             </div>
           </div>
@@ -402,15 +491,49 @@ export function AdminCategoriesView({
         </form>
       )}
 
-      <div className="relative max-w-sm">
-        <Search className="w-4 h-4 text-[#8C715B] absolute left-3.5 top-1/2 -translate-y-1/2" />
-        <input
-          type="search"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search categories or slugs..."
-          className="w-full pl-10 pr-4 py-2 bg-white border border-[#DFD5CA] rounded-lg text-sm"
-        />
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="relative max-w-sm flex-1">
+          <Search className="w-4 h-4 text-[#8C715B] absolute left-3.5 top-1/2 -translate-y-1/2" />
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder={isBlogScope ? 'Search blog categories...' : 'Search categories or slugs...'}
+            className="w-full pl-10 pr-4 py-2 bg-white border border-[#DFD5CA] rounded-lg text-sm"
+          />
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          {(isBlogScope
+            ? [
+                { id: 'default', label: 'Blog & Shared' },
+                { id: 'blog', label: 'Blog Only' },
+                { id: 'shared', label: 'Shared' },
+                { id: 'all', label: 'All' },
+              ]
+            : [
+                { id: 'default', label: 'Reviews & Shared' },
+                { id: 'reviews', label: 'Reviews Only' },
+                { id: 'blog', label: 'Blog Only' },
+                { id: 'all', label: 'All' },
+              ]
+          ).map((tab) => {
+            const active = scopeFilter === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setScopeFilter(tab.id as typeof scopeFilter)}
+                className={`px-3 py-1.5 rounded-full border transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-[#34312F] text-white border-[#34312F] font-medium'
+                    : 'bg-white text-[#5E5751] border-[#DFD5CA] hover:bg-[#FAF7F4]'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       <div className="bg-white border border-[#EAE1D8] rounded-xl overflow-x-auto">
@@ -418,49 +541,80 @@ export function AdminCategoriesView({
           <thead className="bg-[#FAF7F4] border-b border-[#EAE1D8] text-xs uppercase tracking-wider text-[#7B736C]">
             <tr>
               <th className="text-left px-5 py-3.5 font-medium">Category</th>
+              <th className="text-left px-4 py-3.5 font-medium">Use For</th>
               <th className="text-left px-4 py-3.5 font-medium">Parent</th>
               <th className="text-left px-4 py-3.5 font-medium">Slug</th>
+              {isBlogScope && (
+                <th className="text-right px-4 py-3.5 font-medium">Blog Posts</th>
+              )}
               <th className="text-right px-4 py-3.5 font-medium">Order</th>
               <th className="text-right px-5 py-3.5 font-medium">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-[#F3ECE6]">
-            {filteredCategories.map((cat) => (
-              <tr key={cat.id} className="hover:bg-[#FAF7F4]/60">
-                <td className="px-5 py-3 font-medium text-[#34312F]">{cat.name}</td>
-                <td className="px-4 py-3 text-xs text-[#7B736C] capitalize">
-                  {cat.parentSlug || 'Top-Level'}
-                </td>
-                <td className="px-4 py-3 text-xs font-mono text-[#8C715B]">/{cat.slug}</td>
-                <td className="px-4 py-3 text-right text-xs tabular-nums">{cat.sortOrder}</td>
-                <td className="px-5 py-3 text-right space-x-3 whitespace-nowrap">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditing({ ...cat });
-                      setIsNew(false);
-                      setError(null);
-                      setNotice(null);
-                    }}
-                    className="text-xs font-medium text-[#34312F] hover:underline cursor-pointer"
-                  >
-                    Edit
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPendingDelete(cat)}
-                    aria-label={`Delete ${cat.name}`}
-                    className="text-xs text-red-700 hover:underline inline-flex items-center cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </td>
-              </tr>
-            ))}
+            {filteredCategories.map((cat) => {
+              const catType: CategoryScope = cat.categoryType || 'all';
+              const postCount = blogCountBySlug.get(cat.slug) || 0;
+              return (
+                <tr key={cat.id} className="hover:bg-[#FAF7F4]/60">
+                  <td className="px-5 py-3 font-medium text-[#34312F]">{cat.name}</td>
+                  <td className="px-4 py-3 text-xs whitespace-nowrap">
+                    <span
+                      className={
+                        catType === 'blog'
+                          ? 'text-[#A56572] font-medium'
+                          : catType === 'reviews'
+                          ? 'text-[#6B5444] font-medium'
+                          : 'text-[#7B736C]'
+                      }
+                    >
+                      {SCOPE_LABELS[catType]}
+                    </span>
+                  </td>
+                  <td className="px-4 py-3 text-xs text-[#7B736C] capitalize">
+                    {cat.parentSlug || 'Top-Level'}
+                  </td>
+                  <td className="px-4 py-3 text-xs font-mono text-[#8C715B]">/{cat.slug}</td>
+                  {isBlogScope && (
+                    <td className="px-4 py-3 text-right text-xs tabular-nums text-[#5E5751]">
+                      {postCount}
+                    </td>
+                  )}
+                  <td className="px-4 py-3 text-right text-xs tabular-nums">{cat.sortOrder}</td>
+                  <td className="px-5 py-3 text-right space-x-3 whitespace-nowrap">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditing({ ...cat, categoryType: cat.categoryType || 'all' });
+                        setIsNew(false);
+                        setError(null);
+                        setNotice(null);
+                      }}
+                      className="text-xs font-medium text-[#34312F] hover:underline cursor-pointer"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPendingDelete(cat)}
+                      aria-label={`Delete ${cat.name}`}
+                      className="text-xs text-red-700 hover:underline inline-flex items-center cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </td>
+                </tr>
+              );
+            })}
             {filteredCategories.length === 0 && (
               <tr>
-                <td colSpan={5} className="px-5 py-10 text-center text-sm text-[#7B736C]">
-                  No categories match your search.
+                <td
+                  colSpan={isBlogScope ? 7 : 6}
+                  className="px-5 py-10 text-center text-sm text-[#7B736C]"
+                >
+                  {isBlogScope
+                    ? 'No blog categories match your filter yet.'
+                    : 'No categories match your search.'}
                 </td>
               </tr>
             )}

@@ -43,6 +43,16 @@ function normalizeArticleCopy(article: Article): Article {
     metaDescription: article.metaDescription ? stripEmDashes(article.metaDescription) : article.metaDescription,
     pros: stripEmDashesFromList(article.pros),
     cons: stripEmDashesFromList(article.cons),
+    tags: article.tags
+      ? Array.from(
+          article.tags.reduce((map, raw) => {
+            const clean = stripEmDashes(String(raw)).trim();
+            const key = clean.toLowerCase();
+            if (clean && !map.has(key)) map.set(key, clean);
+            return map;
+          }, new Map<string, string>()).values()
+        )
+      : article.tags,
     specs: article.specs?.map((s) => ({
       ...s,
       label: stripEmDashes(s.label),

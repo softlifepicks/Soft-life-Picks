@@ -26,6 +26,7 @@ import { PublicLayout } from '../components/PublicLayout';
 import { EditorialImage } from '../components/EditorialImage';
 import { ArticleCard } from '../components/ArticleCard';
 import { NewsletterSection } from '../components/NewsletterSection';
+import { AdSlot } from '../components/ads/AdSlot';
 
 type ContentTab = 'all' | 'reviews' | 'blog';
 
@@ -514,6 +515,11 @@ export function AuthorProfilePage() {
           </div>
         </div>
       </section>
+
+      <AdSlot
+        placement="author-page-banner"
+        containerClassName="max-w-6xl mx-auto px-5 sm:px-8 pt-10"
+      />
 
       {/* Author's Published Articles & Reviews */}
       <section className="max-w-6xl mx-auto px-5 sm:px-8 py-14 space-y-8">

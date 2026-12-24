@@ -707,7 +707,7 @@ const PRODUCT_ALLOWED_KEYS = new Set([
 
 const CATEGORY_ALLOWED_KEYS = new Set([
   'id', 'name', 'slug', 'description', 'bannerImage', 'bannerAlt', 'parentSlug',
-  'seoTitle', 'seoDescription', 'sortOrder', 'createdAt', 'updatedAt',
+  'categoryType', 'seoTitle', 'seoDescription', 'sortOrder', 'createdAt', 'updatedAt',
 ]);
 
 const utf8Encoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
@@ -832,7 +832,14 @@ function sanitizeArticlePayload(article: Article, fallbackUid: string): Article 
     authorAvatar: normalizeOptionalUrl(article.authorAvatar),
     categorySlug: cleanCategorySlug,
     subcategorySlug: truncateSafe((article.subcategorySlug || '').trim(), 100),
-    tags: rawTags.map((t) => truncateSafe(String(t).trim(), 80)).filter(Boolean).slice(0, 20),
+    tags: Array.from(
+      rawTags.reduce((map, t) => {
+        const clean = truncateSafe(String(t).trim(), 80);
+        const key = clean.toLowerCase();
+        if (clean && !map.has(key)) map.set(key, clean);
+        return map;
+      }, new Map<string, string>()).values()
+    ).slice(0, 20),
     status: cleanStatus,
     publishedAt: cleanPublishedAt,
     scheduledAt: cleanScheduledAt,
@@ -1534,6 +1541,10 @@ export async function saveCategory(category: Category, isNew: boolean): Promise<
     bannerImage: normalizeOptionalUrl(category.bannerImage),
     bannerAlt: (category.bannerAlt || '').trim().slice(0, 300),
     parentSlug: (category.parentSlug || '').trim().slice(0, 100),
+    categoryType:
+      category.categoryType === 'blog' || category.categoryType === 'reviews'
+        ? category.categoryType
+        : 'all',
     seoTitle: (category.seoTitle || '').trim().slice(0, 200),
     seoDescription: (category.seoDescription || '').trim().slice(0, 500),
     sortOrder: Number.isFinite(Number(category.sortOrder)) ? Number(category.sortOrder) : 40,

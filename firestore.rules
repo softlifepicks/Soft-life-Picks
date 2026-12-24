@@ -113,7 +113,7 @@ service cloud.firestore {
 
     function isValidCategory(data) {
       return data.keys().hasAll(['id', 'name', 'slug', 'description', 'parentSlug', 'sortOrder', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'name', 'slug', 'description', 'bannerImage', 'bannerAlt', 'parentSlug', 'seoTitle', 'seoDescription', 'sortOrder', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'slug', 'description', 'bannerImage', 'bannerAlt', 'parentSlug', 'categoryType', 'seoTitle', 'seoDescription', 'sortOrder', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
         && isValidSlug(data.slug)
@@ -121,6 +121,7 @@ service cloud.firestore {
         && (!('bannerImage' in data) || isValidOptionalUrl(data.bannerImage))
         && (!('bannerAlt' in data) || (data.bannerAlt is string && data.bannerAlt.size() <= 300))
         && data.parentSlug is string && data.parentSlug.size() <= 100
+        && (!('categoryType' in data) || (data.categoryType is string && data.categoryType in ['all', 'reviews', 'blog']))
         && (!('seoTitle' in data) || (data.seoTitle is string && data.seoTitle.size() <= 200))
         && (!('seoDescription' in data) || (data.seoDescription is string && data.seoDescription.size() <= 500))
         && data.sortOrder is number
@@ -290,7 +291,7 @@ service cloud.firestore {
     function isValidSiteSetting(data) {
       return data.keys().hasAll(['id', 'data', 'updatedAt'])
         && data.keys().hasOnly(['id', 'data', 'updatedAt'])
-        && data.id in ['global', 'homepage']
+        && data.id in ['global', 'homepage', 'ads']
         && data.data is map && data.data.size() <= 100
         && data.updatedAt is timestamp;
     }
@@ -428,6 +429,111 @@ service cloud.firestore {
         && (!('affiliateLinkId' in data) || (data.affiliateLinkId is string && data.affiliateLinkId.size() <= 128))
         && data.source is string && data.source.size() >= 1 && data.source.size() <= 80
         && data.createdAt is timestamp;
+    }
+
+    function isValidAdPlacementId(id) {
+      return id is string && id in [
+        'home-top', 'home-mid',
+        'beauty-top', 'beauty-mid',
+        'fashion-top', 'fashion-mid',
+        'home-decor-top', 'home-decor-mid',
+        'reviews-top',
+        'product-details-top', 'product-details-in-content', 'product-details-sidebar', 'product-details-bottom',
+        'blog-home-top', 'blog-home-mid',
+        'blog-article-in-content', 'blog-article-sidebar', 'blog-article-bottom',
+        'author-page-banner', 'global-footer'
+      ];
+    }
+
+    function isValidAdCampaign(data) {
+      let keys = data.keys();
+      return keys.hasAll([
+        'id', 'name', 'advertiserName', 'status', 'ownerApproved', 'format', 'placements',
+        'destinationUrl', 'desktopImageUrl', 'imageAlt', 'deviceTargeting', 'priority',
+        'rotationWeight', 'createdBy', 'createdAt', 'updatedAt'
+      ])
+        && keys.hasOnly([
+          'id', 'name', 'advertiserName', 'status', 'ownerApproved', 'format', 'placements',
+          'targetSubcategories', 'destinationUrl', 'ctaText', 'headline', 'description', 'badgeLabel',
+          'desktopCreativeId', 'mobileCreativeId', 'desktopImageUrl', 'mobileImageUrl',
+          'imageAlt', 'deviceTargeting', 'priority', 'rotationWeight', 'startDate', 'endDate',
+          'notes', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 180
+        && data.advertiserName is string && data.advertiserName.size() >= 1 && data.advertiserName.size() <= 140
+        && data.status in ['draft', 'active', 'paused', 'archived']
+        && data.ownerApproved is bool
+        && data.format in ['banner', 'native', 'rectangle', 'sidebar', 'in-content', 'responsive']
+        && data.placements is list && data.placements.size() <= 20 && (data.placements.size() == 0 || isValidAdPlacementId(data.placements[0]))
+        && (!('targetSubcategories' in data) || (data.targetSubcategories is list && data.targetSubcategories.size() <= 50 && (data.targetSubcategories.size() == 0 || (data.targetSubcategories[0] is string && data.targetSubcategories[0].size() >= 1 && data.targetSubcategories[0].size() <= 160 && data.targetSubcategories[0].matches('^[a-z0-9-]+(/[a-z0-9-]+)?$')))))
+        && isValidOptionalUrl(data.destinationUrl) && data.destinationUrl.size() >= 1
+        && (!('ctaText' in data) || (data.ctaText is string && data.ctaText.size() <= 60))
+        && (!('headline' in data) || (data.headline is string && data.headline.size() <= 160))
+        && (!('description' in data) || (data.description is string && data.description.size() <= 400))
+        && (!('badgeLabel' in data) || (data.badgeLabel is string && data.badgeLabel.size() <= 40))
+        && (!('desktopCreativeId' in data) || (data.desktopCreativeId is string && data.desktopCreativeId.size() <= 128))
+        && (!('mobileCreativeId' in data) || (data.mobileCreativeId is string && data.mobileCreativeId.size() <= 128))
+        && isValidOptionalUrl(data.desktopImageUrl)
+        && (!('mobileImageUrl' in data) || isValidOptionalUrl(data.mobileImageUrl))
+        && data.imageAlt is string && data.imageAlt.size() <= 300
+        && data.deviceTargeting in ['all', 'desktop', 'mobile', 'tablet']
+        && data.priority is number && data.priority >= 1 && data.priority <= 100
+        && data.rotationWeight is number && data.rotationWeight >= 1 && data.rotationWeight <= 10
+        && (!('startDate' in data) || (data.startDate is string && data.startDate.size() <= 64))
+        && (!('endDate' in data) || (data.endDate is string && data.endDate.size() <= 64))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000))
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdCreative(data) {
+      return data.keys().hasAll(['id', 'title', 'format', 'deviceType', 'imageUrl', 'altText', 'mimeType', 'sizeBytes', 'uploadedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'title', 'advertiserName', 'format', 'deviceType', 'imageUrl', 'altText', 'width', 'height', 'mimeType', 'sizeBytes', 'uploadedBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 180
+        && (!('advertiserName' in data) || (data.advertiserName is string && data.advertiserName.size() <= 140))
+        && data.format in ['banner', 'native', 'rectangle', 'sidebar', 'in-content', 'responsive']
+        && data.deviceType in ['all', 'desktop', 'mobile', 'tablet']
+        && isValidOptionalUrl(data.imageUrl) && data.imageUrl.size() >= 1
+        && data.altText is string && data.altText.size() <= 300
+        && (!('width' in data) || (data.width is number && data.width >= 0 && data.width <= 12000))
+        && (!('height' in data) || (data.height is number && data.height >= 0 && data.height <= 12000))
+        && data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 80
+        && data.sizeBytes is number && data.sizeBytes >= 0 && data.sizeBytes <= 20000000
+        && isValidId(data.uploadedBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdStat(data) {
+      return data.keys().hasAll(['id', 'campaignId', 'impressions', 'clicks', 'desktopImpressions', 'mobileImpressions', 'tabletImpressions', 'desktopClicks', 'mobileClicks', 'tabletClicks', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'campaignId', 'impressions', 'clicks', 'desktopImpressions', 'mobileImpressions', 'tabletImpressions', 'desktopClicks', 'mobileClicks', 'tabletClicks', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.campaignId)
+        && data.impressions is int && data.impressions >= 0
+        && data.clicks is int && data.clicks >= 0
+        && data.desktopImpressions is int && data.desktopImpressions >= 0
+        && data.mobileImpressions is int && data.mobileImpressions >= 0
+        && data.tabletImpressions is int && data.tabletImpressions >= 0
+        && data.desktopClicks is int && data.desktopClicks >= 0
+        && data.mobileClicks is int && data.mobileClicks >= 0
+        && data.tabletClicks is int && data.tabletClicks >= 0
+        && (data.desktopImpressions + data.mobileImpressions + data.tabletImpressions) == data.impressions
+        && (data.desktopClicks + data.mobileClicks + data.tabletClicks) == data.clicks
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdPlacementStat(data) {
+      return data.keys().hasAll(['id', 'campaignId', 'placement', 'impressions', 'clicks', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'campaignId', 'placement', 'impressions', 'clicks', 'updatedAt'])
+        && data.id is string && data.id.size() >= 3 && data.id.size() <= 160 && data.id.matches('^[a-zA-Z0-9_-]+$')
+        && isValidId(data.campaignId)
+        && isValidAdPlacementId(data.placement)
+        && data.impressions is int && data.impressions >= 0
+        && data.clicks is int && data.clicks >= 0
+        && data.updatedAt is timestamp;
     }
 
     // =========================================================================
@@ -692,20 +798,20 @@ service cloud.firestore {
     }
 
     match /siteSettings/{settingId} {
-      allow get: if settingId in ['global', 'homepage'];
+      allow get: if settingId in ['global', 'homepage', 'ads'];
       allow list: if true;
       allow create: if isSuperAdmin()
-        && settingId in ['global', 'homepage']
+        && settingId in ['global', 'homepage', 'ads']
         && isValidSiteSetting(incoming())
         && incoming().id == settingId
         && incoming().updatedAt == request.time;
       allow update: if isSuperAdmin()
-        && settingId in ['global', 'homepage']
+        && settingId in ['global', 'homepage', 'ads']
         && isValidSiteSetting(incoming())
         && incoming().id == existing().id
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['data', 'updatedAt']);
-      allow delete: if isSuperAdmin() && settingId in ['global', 'homepage'];
+      allow delete: if isSuperAdmin() && settingId in ['global', 'homepage', 'ads'];
     }
 
     match /activityLogs/{logId} {
@@ -910,6 +1016,135 @@ service cloud.firestore {
         && incoming().option3 >= existing().option3 && incoming().option3 <= existing().option3 + 1
         && incoming().diff(existing()).affectedKeys().hasOnly(['option0', 'option1', 'option2', 'option3', 'totalVotes', 'updatedAt']);
       allow delete: if isValidSlug(pollId) && isSuperAdmin();
+    }
+
+    match /adCampaigns/{campaignId} {
+      allow get: if isValidId(campaignId)
+        && (resource == null || (existing().status == 'active' && existing().ownerApproved == true) || isSuperAdmin() || isEditor());
+      allow list: if (existing().status == 'active' && existing().ownerApproved == true) || isSuperAdmin() || isEditor();
+      allow create: if isSuperAdmin()
+        && isValidId(campaignId)
+        && isValidAdCampaign(incoming())
+        && incoming().id == campaignId
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSuperAdmin()
+        && isValidId(campaignId)
+        && isValidAdCampaign(incoming())
+        && incoming().id == existing().id
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'advertiserName', 'status', 'ownerApproved', 'format', 'placements',
+          'targetSubcategories', 'destinationUrl', 'ctaText', 'headline', 'description', 'badgeLabel',
+          'desktopCreativeId', 'mobileCreativeId', 'desktopImageUrl', 'mobileImageUrl',
+          'imageAlt', 'deviceTargeting', 'priority', 'rotationWeight', 'startDate', 'endDate',
+          'notes', 'updatedAt'
+        ]);
+      allow delete: if isValidId(campaignId) && isSuperAdmin();
+    }
+
+    match /adCreatives/{creativeId} {
+      allow get: if isValidId(creativeId) && (isSuperAdmin() || isEditor());
+      allow list: if isSuperAdmin() || isEditor();
+      allow create: if isSuperAdmin()
+        && isValidId(creativeId)
+        && isValidAdCreative(incoming())
+        && incoming().id == creativeId
+        && incoming().uploadedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSuperAdmin()
+        && isValidId(creativeId)
+        && isValidAdCreative(incoming())
+        && incoming().id == existing().id
+        && incoming().uploadedBy == existing().uploadedBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'advertiserName', 'format', 'deviceType', 'imageUrl', 'altText', 'width', 'height', 'updatedAt'
+        ]);
+      allow delete: if isValidId(creativeId) && isSuperAdmin();
+    }
+
+    match /adStats/{campaignId} {
+      allow get: if isValidId(campaignId) && (isSuperAdmin() || isEditor());
+      allow list: if isSuperAdmin() || isEditor();
+      allow create: if isValidId(campaignId)
+        && isValidAdStat(incoming())
+        && incoming().id == campaignId
+        && incoming().campaignId == campaignId
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/adCampaigns/$(campaignId))
+        && get(/databases/$(database)/documents/adCampaigns/$(campaignId)).data.status == 'active'
+        && get(/databases/$(database)/documents/adCampaigns/$(campaignId)).data.ownerApproved == true
+        && (
+          (incoming().impressions == 1 && incoming().clicks == 0)
+          || (incoming().impressions == 0 && incoming().clicks == 1)
+        );
+      allow update: if isValidId(campaignId)
+        && isValidAdStat(incoming())
+        && incoming().id == existing().id
+        && incoming().campaignId == existing().campaignId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'impressions', 'clicks', 'desktopImpressions', 'mobileImpressions', 'tabletImpressions',
+          'desktopClicks', 'mobileClicks', 'tabletClicks', 'updatedAt'
+        ])
+        && (
+          (
+            incoming().impressions == existing().impressions + 1
+            && incoming().clicks == existing().clicks
+            && incoming().desktopImpressions >= existing().desktopImpressions && incoming().desktopImpressions <= existing().desktopImpressions + 1
+            && incoming().mobileImpressions >= existing().mobileImpressions && incoming().mobileImpressions <= existing().mobileImpressions + 1
+            && incoming().tabletImpressions >= existing().tabletImpressions && incoming().tabletImpressions <= existing().tabletImpressions + 1
+            && incoming().desktopClicks == existing().desktopClicks
+            && incoming().mobileClicks == existing().mobileClicks
+            && incoming().tabletClicks == existing().tabletClicks
+          )
+          || (
+            incoming().clicks == existing().clicks + 1
+            && incoming().impressions == existing().impressions
+            && incoming().desktopClicks >= existing().desktopClicks && incoming().desktopClicks <= existing().desktopClicks + 1
+            && incoming().mobileClicks >= existing().mobileClicks && incoming().mobileClicks <= existing().mobileClicks + 1
+            && incoming().tabletClicks >= existing().tabletClicks && incoming().tabletClicks <= existing().tabletClicks + 1
+            && incoming().desktopImpressions == existing().desktopImpressions
+            && incoming().mobileImpressions == existing().mobileImpressions
+            && incoming().tabletImpressions == existing().tabletImpressions
+          )
+        );
+      allow delete: if isValidId(campaignId) && isSuperAdmin();
+    }
+
+    match /adPlacementStats/{statId} {
+      allow get: if statId is string && statId.size() >= 3 && statId.size() <= 160 && statId.matches('^[a-zA-Z0-9_-]+$') && (isSuperAdmin() || isEditor());
+      allow list: if isSuperAdmin() || isEditor();
+      allow create: if statId is string && statId.size() >= 3 && statId.size() <= 160 && statId.matches('^[a-zA-Z0-9_-]+$')
+        && isValidAdPlacementStat(incoming())
+        && incoming().id == statId
+        && statId == (incoming().campaignId + '__' + incoming().placement)
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/adCampaigns/$(incoming().campaignId))
+        && get(/databases/$(database)/documents/adCampaigns/$(incoming().campaignId)).data.status == 'active'
+        && get(/databases/$(database)/documents/adCampaigns/$(incoming().campaignId)).data.ownerApproved == true
+        && (
+          (incoming().impressions == 1 && incoming().clicks == 0)
+          || (incoming().impressions == 0 && incoming().clicks == 1)
+        );
+      allow update: if statId is string && statId.size() >= 3 && statId.size() <= 160 && statId.matches('^[a-zA-Z0-9_-]+$')
+        && isValidAdPlacementStat(incoming())
+        && incoming().id == existing().id
+        && incoming().campaignId == existing().campaignId
+        && incoming().placement == existing().placement
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['impressions', 'clicks', 'updatedAt'])
+        && (
+          (incoming().impressions == existing().impressions + 1 && incoming().clicks == existing().clicks)
+          || (incoming().clicks == existing().clicks + 1 && incoming().impressions == existing().impressions)
+        );
+      allow delete: if statId is string && statId.size() >= 3 && statId.size() <= 160 && statId.matches('^[a-zA-Z0-9_-]+$') && isSuperAdmin();
     }
   }
 }

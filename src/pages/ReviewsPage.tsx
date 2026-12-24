@@ -21,6 +21,7 @@ import {
 import { buildPublicAuthorsDirectory } from '../lib/authors';
 import { NewsletterSection } from '../components/NewsletterSection';
 import { ScrollReveal } from '../components/ScrollReveal';
+import { AdSlot } from '../components/ads/AdSlot';
 
 const PAGE_SIZE = 6;
 type SortOption = 'newest' | 'trending' | 'reading-asc' | 'reading-desc' | 'featured';
@@ -90,7 +91,7 @@ export function ReviewsPage() {
   const topCategories = useMemo(
     () =>
       categories
-        .filter((c) => !c.parentSlug)
+        .filter((c) => !c.parentSlug && (c.categoryType || 'all') !== 'blog')
         .sort((a, b) => a.sortOrder - b.sortOrder),
     [categories]
   );
@@ -98,7 +99,7 @@ export function ReviewsPage() {
   const subcategoriesByParent = useMemo(() => {
     const map = new Map<string, typeof categories>();
     categories
-      .filter((c) => Boolean(c.parentSlug))
+      .filter((c) => Boolean(c.parentSlug) && (c.categoryType || 'all') !== 'blog')
       .sort((a, b) => a.sortOrder - b.sortOrder)
       .forEach((sub) => {
         const list = map.get(sub.parentSlug) || [];
@@ -504,6 +505,16 @@ export function ReviewsPage() {
             />
           </div>
         )}
+
+        <AdSlot
+          placement="reviews-top"
+          subcategoryKey={
+            selectedCategory !== 'all' && selectedSubcategory !== 'all'
+              ? `${selectedCategory}/${selectedSubcategory}`
+              : undefined
+          }
+          className="mb-8"
+        />
 
         {paginated.length > 0 ? (
           <>

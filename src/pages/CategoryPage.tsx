@@ -14,6 +14,8 @@ import { ProductCard } from '../components/ProductCard';
 import { ArticleCard } from '../components/ArticleCard';
 import { NewsletterSection } from '../components/NewsletterSection';
 import { ScrollReveal } from '../components/ScrollReveal';
+import { AdSlot } from '../components/ads/AdSlot';
+import type { AdPlacementId } from '../types/ads';
 
 const CATEGORY_PAGE_SIZE = 6;
 
@@ -348,6 +350,14 @@ export function CategoryPage({ mainSlug: propMainSlug }: { mainSlug?: string }) 
         </div>
       </section>
 
+      {(mainSlug === 'beauty' || mainSlug === 'fashion' || mainSlug === 'home-decor') && (
+        <AdSlot
+          placement={`${mainSlug}-top` as AdPlacementId}
+          subcategoryKey={subslug ? `${mainSlug}/${subslug}` : undefined}
+          containerClassName="max-w-6xl mx-auto px-5 sm:px-8 pt-10"
+        />
+      )}
+
       {/* Reviews & Journal Grid */}
       <section id="category-reviews" className="max-w-6xl mx-auto px-5 sm:px-8 py-14">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
@@ -434,6 +444,14 @@ export function CategoryPage({ mainSlug: propMainSlug }: { mainSlug?: string }) 
           </div>
         )}
       </section>
+
+      {(mainSlug === 'beauty' || mainSlug === 'fashion' || mainSlug === 'home-decor') && (
+        <AdSlot
+          placement={`${mainSlug}-mid` as AdPlacementId}
+          subcategoryKey={subslug ? `${mainSlug}/${subslug}` : undefined}
+          containerClassName="max-w-6xl mx-auto px-5 sm:px-8 pb-10"
+        />
+      )}
 
       {/* Curated Products in Category */}
       {filteredProducts.length > 0 && (

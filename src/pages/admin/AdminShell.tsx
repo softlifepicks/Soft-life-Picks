@@ -15,6 +15,7 @@ import {
   Link2,
   LogOut,
   Mail,
+  Megaphone,
   Menu,
   MessageCircle,
   MessageSquare,
@@ -22,6 +23,7 @@ import {
   Search,
   SearchCheck,
   Shield,
+  Tag,
   Users,
   X,
 } from 'lucide-react';
@@ -35,6 +37,7 @@ export type AdminSection =
   | 'dashboard'
   | 'reviews'
   | 'blog'
+  | 'blog-categories'
   | 'authors'
   | 'products'
   | 'categories'
@@ -42,6 +45,7 @@ export type AdminSection =
   | 'homepage'
   | 'seo'
   | 'affiliate'
+  | 'ads'
   | 'comments'
   | 'analytics'
   | 'newsletter'
@@ -60,6 +64,7 @@ export const ADMIN_NAV_ITEMS: AdminNavItem[] = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, roles: ['super_admin', 'editor', 'author'] },
   { id: 'reviews', label: 'Product Reviews', icon: FileText, roles: ['super_admin', 'editor', 'author'] },
   { id: 'blog', label: 'Blog Articles', icon: BookOpen, roles: ['super_admin', 'editor', 'author'] },
+  { id: 'blog-categories', label: 'Blog Categories', icon: Tag, roles: ['super_admin', 'editor'] },
   { id: 'authors', label: 'Authors', icon: Users, roles: ['super_admin', 'editor'] },
   { id: 'products', label: 'Products', icon: Package, roles: ['super_admin', 'editor'] },
   { id: 'categories', label: 'Categories', icon: FolderTree, roles: ['super_admin', 'editor'] },
@@ -67,6 +72,7 @@ export const ADMIN_NAV_ITEMS: AdminNavItem[] = [
   { id: 'homepage', label: 'Homepage Editor', icon: LayoutTemplate, roles: ['super_admin'] },
   { id: 'seo', label: 'SEO Settings', icon: SearchCheck, roles: ['super_admin', 'editor'] },
   { id: 'affiliate', label: 'Affiliate Links', icon: Link2, roles: ['super_admin', 'editor'] },
+  { id: 'ads', label: 'Advertising', icon: Megaphone, roles: ['super_admin', 'editor'] },
   { id: 'comments', label: 'Comments', icon: MessageCircle, roles: ['super_admin', 'editor'] },
   { id: 'analytics', label: 'Analytics', icon: BarChart3, roles: ['super_admin', 'editor'] },
   { id: 'newsletter', label: 'Newsletter', icon: Mail, roles: ['super_admin'] },

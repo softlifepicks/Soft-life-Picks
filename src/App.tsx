@@ -11,6 +11,7 @@ import {
 } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 import { SiteDataProvider, useSiteData } from './context/SiteDataContext';
+import { AdProvider } from './context/AdContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { WishlistProvider } from './context/WishlistContext';
 import { QuickViewProvider } from './context/QuickViewContext';
@@ -177,6 +178,7 @@ export default function App() {
       <ThemeProvider>
         <AuthProvider>
           <SiteDataProvider>
+            <AdProvider>
             <WishlistProvider>
               <QuickViewProvider>
                 <BrowserRouter>
@@ -215,6 +217,7 @@ export default function App() {
                 </BrowserRouter>
               </QuickViewProvider>
             </WishlistProvider>
+            </AdProvider>
           </SiteDataProvider>
         </AuthProvider>
       </ThemeProvider>

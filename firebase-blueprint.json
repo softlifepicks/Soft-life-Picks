@@ -43,6 +43,7 @@
         "bannerImage": { "type": "string", "maxLength": 2000 },
         "bannerAlt": { "type": "string", "maxLength": 300 },
         "parentSlug": { "type": "string", "maxLength": 100 },
+        "categoryType": { "type": "string", "enum": ["all", "reviews", "blog"] },
         "seoTitle": { "type": "string", "maxLength": 200 },
         "seoDescription": { "type": "string", "maxLength": 500 },
         "sortOrder": { "type": "number" },
@@ -372,6 +373,96 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "categorySlug", "option0", "option1", "option2", "option3", "totalVotes", "updatedAt"]
+    },
+    "AdCampaign": {
+      "title": "AdCampaign",
+      "description": "Owner-approved direct advertisement campaign with format, placements, scheduling, device targeting, and priority.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "advertiserName": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "status": { "type": "string", "enum": ["draft", "active", "paused", "archived"] },
+        "ownerApproved": { "type": "boolean" },
+        "format": { "type": "string", "enum": ["banner", "native", "rectangle", "sidebar", "in-content", "responsive"] },
+        "placements": { "type": "array" },
+        "targetSubcategories": { "type": "array" },
+        "destinationUrl": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "ctaText": { "type": "string", "maxLength": 60 },
+        "headline": { "type": "string", "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 400 },
+        "badgeLabel": { "type": "string", "maxLength": 40 },
+        "desktopCreativeId": { "type": "string", "maxLength": 128 },
+        "mobileCreativeId": { "type": "string", "maxLength": 128 },
+        "desktopImageUrl": { "type": "string", "maxLength": 2000 },
+        "mobileImageUrl": { "type": "string", "maxLength": 2000 },
+        "imageAlt": { "type": "string", "maxLength": 300 },
+        "deviceTargeting": { "type": "string", "enum": ["all", "desktop", "mobile", "tablet"] },
+        "priority": { "type": "number" },
+        "rotationWeight": { "type": "number" },
+        "startDate": { "type": "string", "maxLength": 64 },
+        "endDate": { "type": "string", "maxLength": 64 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "advertiserName", "status", "ownerApproved", "format", "placements", "destinationUrl", "desktopImageUrl", "imageAlt", "deviceTargeting", "priority", "rotationWeight", "createdBy", "createdAt", "updatedAt"]
+    },
+    "AdCreative": {
+      "title": "AdCreative",
+      "description": "Uploaded direct advertisement image asset in the owner creative library.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "advertiserName": { "type": "string", "maxLength": 140 },
+        "format": { "type": "string", "enum": ["banner", "native", "rectangle", "sidebar", "in-content", "responsive"] },
+        "deviceType": { "type": "string", "enum": ["all", "desktop", "mobile", "tablet"] },
+        "imageUrl": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "altText": { "type": "string", "maxLength": 300 },
+        "width": { "type": "number" },
+        "height": { "type": "number" },
+        "mimeType": { "type": "string", "maxLength": 80 },
+        "sizeBytes": { "type": "number" },
+        "uploadedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "format", "deviceType", "imageUrl", "altText", "mimeType", "sizeBytes", "uploadedBy", "createdAt", "updatedAt"]
+    },
+    "AdStat": {
+      "title": "AdStat",
+      "description": "Aggregate impression and click counters per direct advertising campaign with device breakdown.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "campaignId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "impressions": { "type": "number" },
+        "clicks": { "type": "number" },
+        "desktopImpressions": { "type": "number" },
+        "mobileImpressions": { "type": "number" },
+        "tabletImpressions": { "type": "number" },
+        "desktopClicks": { "type": "number" },
+        "mobileClicks": { "type": "number" },
+        "tabletClicks": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "campaignId", "impressions", "clicks", "desktopImpressions", "mobileImpressions", "tabletImpressions", "desktopClicks", "mobileClicks", "tabletClicks", "updatedAt"]
+    },
+    "AdPlacementStat": {
+      "title": "AdPlacementStat",
+      "description": "Aggregate impression and click counters keyed by campaign and website placement.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "campaignId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "placement": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "impressions": { "type": "number" },
+        "clicks": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "campaignId", "placement", "impressions", "clicks", "updatedAt"]
     }
   },
   "firestore": {
@@ -450,6 +541,22 @@
     "/categoryPolls/{pollId}": {
       "schema": { "$ref": "#/entities/CategoryPoll" },
       "description": "Live aggregate vote counters for category page reader polls."
+    },
+    "/adCampaigns/{campaignId}": {
+      "schema": { "$ref": "#/entities/AdCampaign" },
+      "description": "Owner-controlled direct ad campaigns (public read only when active & owner-approved)."
+    },
+    "/adCreatives/{creativeId}": {
+      "schema": { "$ref": "#/entities/AdCreative" },
+      "description": "Owner creative image library for direct advertising (admin/editor read, owner write)."
+    },
+    "/adStats/{campaignId}": {
+      "schema": { "$ref": "#/entities/AdStat" },
+      "description": "Aggregate campaign impressions and clicks by device (strict +1 public increments)."
+    },
+    "/adPlacementStats/{statId}": {
+      "schema": { "$ref": "#/entities/AdPlacementStat" },
+      "description": "Aggregate campaign impressions and clicks per placement slot."
     }
   }
 }

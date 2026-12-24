@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowRight, Bookmark, Check, Link2, MessageCircle, Star, Sto
 import { useAuth } from '../context/AuthContext';
 import { useSiteData } from '../context/SiteDataContext';
 import { useWishlist } from '../context/WishlistContext';
+import { AdSlot } from '../components/ads/AdSlot';
 import { fetchArticleBySlugForAdmin, recordArticleView, trackAffiliateClick } from '../lib/cmsService';
 import {
   applySeoMeta,
@@ -554,7 +555,7 @@ export function ReviewDetailPage() {
     [article?.content]
   );
 
-  // Extract both H2 and H3 headings for auto-generated Table of Contents
+  // Assign anchor IDs to H2/H3 headings, keeping only H2 titles in the Table of Contents
   const { processedContentHtml, contentHeadings } = useMemo(() => {
     if (!rawSafeHtml || typeof DOMParser === 'undefined') {
       return {
@@ -576,7 +577,9 @@ export function ReviewDetailPage() {
       }
       seenIds.add(id);
       node.setAttribute('id', id);
-      headings.push({ id, label, level });
+      if (level === 2) {
+        headings.push({ id, label, level });
+      }
     });
     // Ensure lazy loading, async decoding, and non-empty alt text on in-article images
     const fallbackAlt = (article?.title || 'Editorial photo').trim();
@@ -715,6 +718,220 @@ export function ReviewDetailPage() {
     });
   };
 
+  const tocCard = (
+    <div className="bg-white border border-[#EAE1D8] rounded-2xl p-6 space-y-4">
+      {/* Mindful Reading Progress Tracker */}
+      <div className="space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-serif text-xl font-semibold text-[#34312F]">
+            {tocItems.length > 0
+              ? isReview
+                ? 'In This Review'
+                : 'In This Article'
+              : 'Reading Progress'}
+          </span>
+          <span className="text-[11px] font-medium text-[#A56572] tabular-nums whitespace-nowrap">
+            {readingProgress.ratio >= 0.985
+              ? 'Finished'
+              : `${readingProgress.percent}% · ${remainingLabel}`}
+          </span>
+        </div>
+
+        {/* Clickable Inline Progress Bar */}
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={handleRailProgressScrub}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowRight') {
+              e.preventDefault();
+              window.scrollBy({ top: 320, behavior: 'smooth' });
+            } else if (e.key === 'ArrowLeft') {
+              e.preventDefault();
+              window.scrollBy({ top: -320, behavior: 'smooth' });
+            }
+          }}
+          title="Click along the bar to jump through this article"
+          aria-label={`Reading progress bar: ${readingProgress.percent}% complete. Click to jump to a position.`}
+          className="py-1.5 cursor-pointer group"
+        >
+          <div className="h-1.5 group-hover:h-2 w-full rounded-full bg-[#EFE8E1] overflow-hidden transition-all duration-150">
+            <div
+              style={{ transform: `scaleX(${readingProgress.ratio})` }}
+              className={`h-full w-full origin-left rounded-full transition-transform duration-150 ${
+                readingProgress.ratio >= 0.985
+                  ? 'bg-[#56845F]'
+                  : 'bg-gradient-to-r from-[#A56572] via-[#D4958A] to-[#C9A98F]'
+              }`}
+            />
+          </div>
+        </div>
+
+        {/* Quiet Pace Selector */}
+        <div className="flex items-center justify-between gap-2 text-[11px] text-[#7B736C]">
+          <span className="tabular-nums">
+            {pacedReadingMinutes} min read
+            {readingStats.wordCount > 0
+              ? ` · ${readingStats.wordCount.toLocaleString()} words`
+              : ''}
+          </span>
+          <div
+            className="inline-flex items-center gap-0.5 p-0.5 rounded-full bg-[#F8F4F0] border border-[#EFE8E1]"
+            role="group"
+            aria-label="Adjust reading pace"
+          >
+            {READING_PACE_OPTIONS.map((option) => {
+              const active = readingPace === option.id;
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => {
+                    setReadingPace(option.id);
+                    saveReadingPace(option.id);
+                  }}
+                  title={`${option.label} (${option.wpm} wpm)`}
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-[#FFFDFA] text-[#34312F] shadow-xs'
+                      : 'text-[#6B645E] hover:text-[#34312F]'
+                  }`}
+                >
+                  {option.shortLabel}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      {tocItems.length > 0 && (
+        <nav
+          aria-label="Table of contents"
+          className="pt-3 border-t border-[#EFE8E1]"
+        >
+          <ol className="space-y-1.5 text-sm text-[#5E5751]">
+            {tocItems.map((item, idx) => {
+              const sectionNumber =
+                item.level === 3
+                  ? null
+                  : tocItems.slice(0, idx + 1).filter((entry) => entry.level !== 3).length;
+              const isActive = item.id === readingProgress.activeSectionId;
+              const isPassed =
+                activeTocIndex >= 0
+                  ? idx < activeTocIndex
+                  : readingProgress.ratio >= 0.985;
+              return (
+                <li key={item.id} className={item.level === 3 ? 'pl-5 text-xs' : ''}>
+                  <a
+                    href={`#${item.id}`}
+                    aria-current={isActive ? 'location' : undefined}
+                    className={`flex items-center justify-between gap-2 px-2 py-1 -mx-2 rounded-lg transition-colors ${
+                      isActive
+                        ? 'bg-[#F4E8E5]/75 text-[#7D4652] font-medium'
+                        : 'hover:text-[#A56572] hover:bg-[#FAF7F4]'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <span
+                        className={`text-xs tabular-nums font-medium shrink-0 ${
+                          isPassed ? 'text-[#56845F]' : 'text-[#A56572]'
+                        }`}
+                      >
+                        {sectionNumber === null
+                          ? '·'
+                          : `${String(sectionNumber).padStart(2, '0')}.`}
+                      </span>
+                      <span className="leading-snug truncate">{item.label}</span>
+                    </span>
+                    {isPassed && (
+                      <Check
+                        className="w-3 h-3 text-[#56845F] shrink-0"
+                        strokeWidth={2.2}
+                        aria-hidden="true"
+                      />
+                    )}
+                  </a>
+                </li>
+              );
+            })}
+          </ol>
+        </nav>
+      )}
+    </div>
+  );
+
+  const sidebarProductCard = amazonUrl ? (
+    <div className="bg-[#F8F4F0] border border-[#E7DFD7] rounded-2xl p-6 space-y-4">
+      <div className="flex items-start gap-3.5">
+        <div className="w-16 h-16 rounded-xl overflow-hidden border border-[#E7DFD7] bg-white shrink-0">
+          <EditorialImage
+            src={linkedProduct?.image || article.featuredImage}
+            alt={productDisplayName}
+            fallbackTitle={productDisplayName}
+            className="w-full h-full object-cover"
+          />
+        </div>
+        <div className="min-w-0">
+          {brandName && (
+            <p className="text-[11px] uppercase tracking-wider font-medium text-[#8C715B] mb-0.5">
+              {isSafeHttpUrl(brandStorefrontUrl) ? (
+                <a
+                  href={brandStorefrontUrl}
+                  target="_blank"
+                  rel="noopener noreferrer sponsored nofollow"
+                  onClick={() =>
+                    trackAffiliateClick({
+                      affiliateLinkId,
+                      productId: linkedProduct?.id || article.productId,
+                      productName: productDisplayName,
+                      articleId: article.id,
+                      articleSlug: article.slug,
+                      source: 'review-sidebar-store',
+                    })
+                  }
+                  className="underline underline-offset-2 hover:text-[#34312F]"
+                >
+                  {brandName}
+                </a>
+              ) : (
+                brandName
+              )}
+            </p>
+          )}
+          <h3 className="font-serif text-lg font-semibold text-[#34312F] leading-snug line-clamp-2">
+            {productDisplayName}
+          </h3>
+        </div>
+      </div>
+
+      <AffiliateButton
+        url={amazonUrl}
+        affiliateLinkId={affiliateLinkId}
+        productId={linkedProduct?.id || article.productId}
+        productName={productDisplayName}
+        articleId={article.id}
+        articleSlug={article.slug}
+        source="review-sidebar"
+        label="Check price"
+        className="[&>a]:w-full"
+      />
+    </div>
+  ) : null;
+
+  const savedPassagesCard = (
+    <SavedPassagesRailCard
+      articleRef={articleRef}
+      articleTitle={article.title}
+      highlights={highlights}
+      onUpdateHighlight={handleUpdateHighlight}
+      onRemoveHighlight={handleRemoveHighlight}
+      onShareHighlight={setCitationHighlight}
+      onClearAll={handleClearHighlights}
+    />
+  );
+
   return (
     <PublicLayout>
       <ReadingProgressBar
@@ -755,7 +972,7 @@ export function ReviewDetailPage() {
         </nav>
 
         {/* Editorial Header */}
-        <header className="max-w-4xl mb-8">
+        <header className={`${isReview ? 'max-w-4xl' : 'lg:w-[calc((100%-1.25rem)*2/3)]'} mb-8`}>
           <div className="flex flex-wrap items-center gap-2 text-xs text-[#7B736C] mb-3">
             <span className="uppercase tracking-widest font-medium text-[#A56572]">
               {categoryName}
@@ -1029,14 +1246,14 @@ export function ReviewDetailPage() {
           </div>
         </section>
         ) : activeMainImage ? (
-          <figure className="mb-12">
-            <div className="aspect-[16/9] rounded-3xl overflow-hidden border border-[#EAE1D6] bg-[#F2EAE2] matte-shadow-xs">
+          <figure className="mb-12 lg:w-[calc((100%-1.25rem)*2/3)]">
+            <div className="rounded-xl overflow-hidden border border-[#EAE1D6] bg-[#F2EAE2] matte-shadow-xs">
               <EditorialImage
                 src={activeMainImage}
                 alt={article.featuredImageAlt || article.title}
                 eager
                 fallbackTitle={article.title}
-                className="w-full h-full object-cover"
+                className="w-full h-auto block"
               />
             </div>
             {article.featuredImageAlt && (
@@ -1046,6 +1263,21 @@ export function ReviewDetailPage() {
             )}
           </figure>
         ) : null}
+
+        {isReview && (
+          <AdSlot
+            placement="product-details-top"
+            subcategoryKey={
+              article.categorySlug && article.subcategorySlug
+                ? `${article.categorySlug}/${article.subcategorySlug}`
+                : undefined
+            }
+            className="mb-10"
+          />
+        )}
+
+        {/* Mobile Table of Contents (placed directly after the product card) */}
+        <div className="mb-10 lg:hidden">{tocCard}</div>
 
         {/* Asymmetric 2-Column Editorial Body + Sticky Rail */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
@@ -1145,7 +1377,23 @@ export function ReviewDetailPage() {
               </section>
             )}
 
+            <AdSlot
+              placement={isReview ? 'product-details-in-content' : 'blog-article-in-content'}
+              slotId={isReview ? 'review-in-content' : 'blog-in-content'}
+              subcategoryKey={
+                article.categorySlug && article.subcategorySlug
+                  ? `${article.categorySlug}/${article.subcategorySlug}`
+                  : undefined
+              }
+            />
+
             <ReviewFaqAccordion faqs={effectiveFaqs} resetKey={article.slug} />
+
+            {/* Mobile Check Price Product Card (placed directly after FAQ) */}
+            {sidebarProductCard && <div className="lg:hidden">{sidebarProductCard}</div>}
+
+            {/* Mobile Saved Passages (placed directly before Author section) */}
+            <div className="lg:hidden">{savedPassagesCard}</div>
 
             {/* Author Profile Card */}
             {directoryAuthor && (
@@ -1159,22 +1407,33 @@ export function ReviewDetailPage() {
               />
             )}
 
-            {article.tags && article.tags.length > 0 && (
-              <div className="pt-4 border-t border-[#EFE8E1] text-xs text-[#7B736C] flex flex-wrap items-center gap-2">
-                <span className="font-medium text-[#34312F]">Topics:</span>
-                {article.tags.map((tag, i) => (
-                  <span key={tag} className="inline-flex items-center gap-2">
-                    <Link
-                      to={`/blog?tag=${encodeURIComponent(tag)}`}
-                      className="hover:text-[#A56572] underline underline-offset-4"
-                    >
-                      #{tag}
-                    </Link>
-                    {i < article.tags!.length - 1 && <span aria-hidden="true">·</span>}
-                  </span>
-                ))}
-              </div>
-            )}
+            {(() => {
+              const seen = new Set<string>();
+              const uniqueTags = (article.tags || []).filter((raw) => {
+                const clean = raw.trim();
+                const norm = clean.toLowerCase();
+                if (!clean || seen.has(norm)) return false;
+                seen.add(norm);
+                return true;
+              });
+              if (uniqueTags.length === 0) return null;
+              return (
+                <div className="pt-4 border-t border-[#EFE8E1] text-xs text-[#7B736C] flex flex-wrap items-center gap-2">
+                  <span className="font-medium text-[#34312F]">Topics:</span>
+                  {uniqueTags.map((tag, i) => (
+                    <span key={`${tag.toLowerCase()}-${i}`} className="inline-flex items-center gap-2">
+                      <Link
+                        to={`/blog?tag=${encodeURIComponent(tag)}`}
+                        className="hover:text-[#A56572] underline underline-offset-4"
+                      >
+                        #{tag}
+                      </Link>
+                      {i < uniqueTags.length - 1 && <span aria-hidden="true">·</span>}
+                    </span>
+                  ))}
+                </div>
+              );
+            })()}
 
             {/* Previous & Next Article Navigation */}
             {(prevArticle || nextArticle) && (
@@ -1232,147 +1491,7 @@ export function ReviewDetailPage() {
 
           {/* Right Sticky Rail */}
           <aside className="lg:col-span-4 lg:sticky lg:top-24 space-y-6">
-            <div className="bg-white border border-[#EAE1D8] rounded-2xl p-6 space-y-4">
-              {/* Mindful Reading Progress Tracker */}
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-serif text-xl font-semibold text-[#34312F]">
-                    {tocItems.length > 0
-                      ? isReview
-                        ? 'In This Review'
-                        : 'In This Article'
-                      : 'Reading Progress'}
-                  </span>
-                  <span className="text-[11px] font-medium text-[#A56572] tabular-nums whitespace-nowrap">
-                    {readingProgress.ratio >= 0.985
-                      ? 'Finished'
-                      : `${readingProgress.percent}% · ${remainingLabel}`}
-                  </span>
-                </div>
-
-                {/* Clickable Inline Progress Bar */}
-                <div
-                  role="button"
-                  tabIndex={0}
-                  onClick={handleRailProgressScrub}
-                  onKeyDown={(e) => {
-                    if (e.key === 'ArrowRight') {
-                      e.preventDefault();
-                      window.scrollBy({ top: 320, behavior: 'smooth' });
-                    } else if (e.key === 'ArrowLeft') {
-                      e.preventDefault();
-                      window.scrollBy({ top: -320, behavior: 'smooth' });
-                    }
-                  }}
-                  title="Click along the bar to jump through this article"
-                  aria-label={`Reading progress bar: ${readingProgress.percent}% complete. Click to jump to a position.`}
-                  className="py-1.5 cursor-pointer group"
-                >
-                  <div className="h-1.5 group-hover:h-2 w-full rounded-full bg-[#EFE8E1] overflow-hidden transition-all duration-150">
-                    <div
-                      style={{ transform: `scaleX(${readingProgress.ratio})` }}
-                      className={`h-full w-full origin-left rounded-full transition-transform duration-150 ${
-                        readingProgress.ratio >= 0.985
-                          ? 'bg-[#56845F]'
-                          : 'bg-gradient-to-r from-[#A56572] via-[#D4958A] to-[#C9A98F]'
-                      }`}
-                    />
-                  </div>
-                </div>
-
-                {/* Quiet Pace Selector */}
-                <div className="flex items-center justify-between gap-2 text-[11px] text-[#7B736C]">
-                  <span className="tabular-nums">
-                    {pacedReadingMinutes} min read
-                    {readingStats.wordCount > 0
-                      ? ` · ${readingStats.wordCount.toLocaleString()} words`
-                      : ''}
-                  </span>
-                  <div
-                    className="inline-flex items-center gap-0.5 p-0.5 rounded-full bg-[#F8F4F0] border border-[#EFE8E1]"
-                    role="group"
-                    aria-label="Adjust reading pace"
-                  >
-                    {READING_PACE_OPTIONS.map((option) => {
-                      const active = readingPace === option.id;
-                      return (
-                        <button
-                          key={option.id}
-                          type="button"
-                          aria-pressed={active}
-                          onClick={() => {
-                            setReadingPace(option.id);
-                            saveReadingPace(option.id);
-                          }}
-                          title={`${option.label} (${option.wpm} wpm)`}
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
-                            active
-                              ? 'bg-[#FFFDFA] text-[#34312F] shadow-xs'
-                              : 'text-[#6B645E] hover:text-[#34312F]'
-                          }`}
-                        >
-                          {option.shortLabel}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-
-              {tocItems.length > 0 && (
-                <nav
-                  aria-label="Table of contents"
-                  className="pt-3 border-t border-[#EFE8E1]"
-                >
-                  <ol className="space-y-1.5 text-sm text-[#5E5751]">
-                    {tocItems.map((item, idx) => {
-                      const sectionNumber =
-                        item.level === 3
-                          ? null
-                          : tocItems.slice(0, idx + 1).filter((entry) => entry.level !== 3).length;
-                      const isActive = item.id === readingProgress.activeSectionId;
-                      const isPassed =
-                        activeTocIndex >= 0
-                          ? idx < activeTocIndex
-                          : readingProgress.ratio >= 0.985;
-                      return (
-                        <li key={item.id} className={item.level === 3 ? 'pl-5 text-xs' : ''}>
-                          <a
-                            href={`#${item.id}`}
-                            aria-current={isActive ? 'location' : undefined}
-                            className={`flex items-center justify-between gap-2 px-2 py-1 -mx-2 rounded-lg transition-colors ${
-                              isActive
-                                ? 'bg-[#F4E8E5]/75 text-[#7D4652] font-medium'
-                                : 'hover:text-[#A56572] hover:bg-[#FAF7F4]'
-                            }`}
-                          >
-                            <span className="flex items-center gap-2 min-w-0">
-                              <span
-                                className={`text-xs tabular-nums font-medium shrink-0 ${
-                                  isPassed ? 'text-[#56845F]' : 'text-[#A56572]'
-                                }`}
-                              >
-                                {sectionNumber === null
-                                  ? '·'
-                                  : `${String(sectionNumber).padStart(2, '0')}.`}
-                              </span>
-                              <span className="leading-snug truncate">{item.label}</span>
-                            </span>
-                            {isPassed && (
-                              <Check
-                                className="w-3 h-3 text-[#56845F] shrink-0"
-                                strokeWidth={2.2}
-                                aria-hidden="true"
-                              />
-                            )}
-                          </a>
-                        </li>
-                      );
-                    })}
-                  </ol>
-                </nav>
-              )}
-            </div>
+            <div className="hidden lg:block">{tocCard}</div>
 
             {/* Share Options */}
             {(() => {
@@ -1550,79 +1669,37 @@ export function ReviewDetailPage() {
               );
             })()}
 
-            <SavedPassagesRailCard
-              articleRef={articleRef}
-              articleTitle={article.title}
-              highlights={highlights}
-              onUpdateHighlight={handleUpdateHighlight}
-              onRemoveHighlight={handleRemoveHighlight}
-              onShareHighlight={setCitationHighlight}
-              onClearAll={handleClearHighlights}
-            />
+            <div className="hidden lg:block">{savedPassagesCard}</div>
 
-            {amazonUrl && (
-              <div className="bg-[#F8F4F0] border border-[#E7DFD7] rounded-2xl p-6 space-y-4">
-                <div className="flex items-start gap-3.5">
-                  <div className="w-16 h-16 rounded-xl overflow-hidden border border-[#E7DFD7] bg-white shrink-0">
-                    <EditorialImage
-                      src={linkedProduct?.image || article.featuredImage}
-                      alt={productDisplayName}
-                      fallbackTitle={productDisplayName}
-                      className="w-full h-full object-cover"
-                    />
-                  </div>
-                  <div className="min-w-0">
-                    {brandName && (
-                      <p className="text-[11px] uppercase tracking-wider font-medium text-[#8C715B] mb-0.5">
-                        {isSafeHttpUrl(brandStorefrontUrl) ? (
-                          <a
-                            href={brandStorefrontUrl}
-                            target="_blank"
-                            rel="noopener noreferrer sponsored nofollow"
-                            onClick={() =>
-                              trackAffiliateClick({
-                                affiliateLinkId,
-                                productId: linkedProduct?.id || article.productId,
-                                productName: productDisplayName,
-                                articleId: article.id,
-                                articleSlug: article.slug,
-                                source: 'review-sidebar-store',
-                              })
-                            }
-                            className="underline underline-offset-2 hover:text-[#34312F]"
-                          >
-                            {brandName}
-                          </a>
-                        ) : (
-                          brandName
-                        )}
-                      </p>
-                    )}
-                    <h3 className="font-serif text-lg font-semibold text-[#34312F] leading-snug line-clamp-2">
-                      {productDisplayName}
-                    </h3>
-                  </div>
-                </div>
+            {sidebarProductCard && <div className="hidden lg:block">{sidebarProductCard}</div>}
 
-                <AffiliateButton
-                  url={amazonUrl}
-                  affiliateLinkId={affiliateLinkId}
-                  productId={linkedProduct?.id || article.productId}
-                  productName={productDisplayName}
-                  articleId={article.id}
-                  articleSlug={article.slug}
-                  source="review-sidebar"
-                  label="Check price"
-                  className="[&>a]:w-full"
-                />
-              </div>
-            )}
+            <div className="hidden lg:block">
+              <AdSlot
+                placement={isReview ? 'product-details-sidebar' : 'blog-article-sidebar'}
+                slotId={isReview ? 'review-sidebar' : 'blog-sidebar'}
+                subcategoryKey={
+                  article.categorySlug && article.subcategorySlug
+                    ? `${article.categorySlug}/${article.subcategorySlug}`
+                    : undefined
+                }
+              />
+            </div>
           </aside>
         </div>
       </div>
 
-      {/* Related Catalog Products */}
-      {relatedProducts.length > 0 && (
+      <AdSlot
+        placement={isReview ? 'product-details-bottom' : 'blog-article-bottom'}
+        subcategoryKey={
+          article.categorySlug && article.subcategorySlug
+            ? `${article.categorySlug}/${article.subcategorySlug}`
+            : undefined
+        }
+        containerClassName="max-w-6xl mx-auto px-5 sm:px-8 pt-6 pb-2"
+      />
+
+      {/* Related Catalog Products (Reviews only) */}
+      {isReview && relatedProducts.length > 0 && (
         <section className="max-w-6xl mx-auto px-5 sm:px-8 pt-6 pb-4">
           <div className="border-t border-[#EFE8E1] pt-12">
             <h2 className="font-serif text-3xl font-semibold text-[#34312F] mb-8">

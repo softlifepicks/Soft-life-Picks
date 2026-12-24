@@ -1,0 +1,915 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default-Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Connection test document (read-only)
+    match /test/{docId} {
+      allow get: if docId == 'connection';
+    }
+
+    // =========================================================================
+    // Primitive Helpers
+    // =========================================================================
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function isValidSlug(slug) {
+      return slug is string && slug.size() >= 1 && slug.size() <= 160 && slug.matches('^[a-z0-9-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedSuperAdmin() {
+      return isVerifiedUser()
+        && ('email' in request.auth.token)
+        && request.auth.token.email is string
+        && (
+          request.auth.token.email == 'team.monirretoucher@gmail.com'
+          || request.auth.token.email.lower() == 'team.monirretoucher@gmail.com'
+        );
+    }
+
+    function hasActiveUserDoc() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active';
+    }
+
+    function currentUserRole() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+
+    function isSuperAdmin() {
+      return isBootstrappedSuperAdmin() || (isVerifiedUser() && hasActiveUserDoc() && currentUserRole() == 'super_admin');
+    }
+
+    function isEditor() {
+      return isVerifiedUser() && hasActiveUserDoc() && currentUserRole() == 'editor';
+    }
+
+    function isAuthor() {
+      return isVerifiedUser() && hasActiveUserDoc() && currentUserRole() == 'author';
+    }
+
+    function isTeamMember() {
+      return isSuperAdmin() || isEditor() || isAuthor();
+    }
+
+    function isValidEmail(email) {
+      return email is string && email.size() >= 3 && email.size() <= 200 && email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$');
+    }
+
+    function isValidOptionalUrl(val) {
+      return val is string && val.size() <= 2000 && (val == '' || val.matches('^(https?://|/[^/]).*'));
+    }
+
+    // =========================================================================
+    // Validation Blueprints
+    // =========================================================================
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'status', 'bio', 'avatarUrl', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && isValidEmail(data.email)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.role in ['super_admin', 'editor', 'author']
+        && data.status in ['active', 'disabled']
+        && (!('bio' in data) || (data.bio is string && data.bio.size() <= 600))
+        && (!('avatarUrl' in data) || isValidOptionalUrl(data.avatarUrl))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRoleAssignment(data) {
+      return data.keys().hasAll(['email', 'displayName', 'role', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'displayName', 'role', 'status', 'createdAt', 'updatedAt'])
+        && isValidEmail(data.email)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.role in ['super_admin', 'editor', 'author']
+        && data.status in ['active', 'disabled']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCategory(data) {
+      return data.keys().hasAll(['id', 'name', 'slug', 'description', 'parentSlug', 'sortOrder', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'slug', 'description', 'bannerImage', 'bannerAlt', 'parentSlug', 'seoTitle', 'seoDescription', 'sortOrder', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && isValidSlug(data.slug)
+        && data.description is string && data.description.size() <= 1000
+        && (!('bannerImage' in data) || isValidOptionalUrl(data.bannerImage))
+        && (!('bannerAlt' in data) || (data.bannerAlt is string && data.bannerAlt.size() <= 300))
+        && data.parentSlug is string && data.parentSlug.size() <= 100
+        && (!('seoTitle' in data) || (data.seoTitle is string && data.seoTitle.size() <= 200))
+        && (!('seoDescription' in data) || (data.seoDescription is string && data.seoDescription.size() <= 500))
+        && data.sortOrder is number
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProduct(data) {
+      return data.keys().hasAll(['id', 'name', 'brand', 'image', 'description', 'categorySlug', 'price', 'rating', 'ratingVerified', 'amazonUrl', 'featured', 'editorsFavorite', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'name', 'brand', 'image', 'imageAlt', 'morePhotos', 'description',
+          'categorySlug', 'subcategorySlug', 'price', 'priceNotePrivate', 'rating', 'ratingVerified',
+          'marketplace', 'asin', 'amazonUrl', 'network', 'brandStorefrontUrl', 'pros', 'cons',
+          'affiliateLinkId', 'relatedArticleSlug', 'featured', 'editorsFavorite', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 300
+        && data.brand is string && data.brand.size() >= 1 && data.brand.size() <= 120
+        && isValidOptionalUrl(data.image)
+        && (!('imageAlt' in data) || (data.imageAlt is string && data.imageAlt.size() <= 300))
+        && (!('morePhotos' in data) || (data.morePhotos is list && data.morePhotos.size() <= 12 && (data.morePhotos.size() == 0 || data.morePhotos[0] is string)))
+        && data.description is string && data.description.size() <= 1500
+        && isValidSlug(data.categorySlug)
+        && (!('subcategorySlug' in data) || (data.subcategorySlug is string && data.subcategorySlug.size() <= 100))
+        && data.price is string && data.price.size() <= 40
+        && (!('priceNotePrivate' in data) || (data.priceNotePrivate is string && data.priceNotePrivate.size() <= 80))
+        && data.rating is number && data.rating >= 0 && data.rating <= 5
+        && data.ratingVerified is bool
+        && (!('marketplace' in data) || (data.marketplace is string && data.marketplace.size() <= 120))
+        && (!('asin' in data) || (data.asin is string && data.asin.size() <= 30))
+        && isValidOptionalUrl(data.amazonUrl)
+        && (!('network' in data) || (data.network is string && data.network.size() <= 60))
+        && (!('brandStorefrontUrl' in data) || isValidOptionalUrl(data.brandStorefrontUrl))
+        && (!('pros' in data) || (data.pros is list && data.pros.size() <= 15 && (data.pros.size() == 0 || data.pros[0] is string)))
+        && (!('cons' in data) || (data.cons is list && data.cons.size() <= 15 && (data.cons.size() == 0 || data.cons[0] is string)))
+        && (!('affiliateLinkId' in data) || (data.affiliateLinkId is string && data.affiliateLinkId.size() <= 128))
+        && (!('relatedArticleSlug' in data) || (data.relatedArticleSlug is string && data.relatedArticleSlug.size() <= 160))
+        && data.featured is bool
+        && data.editorsFavorite is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidArticle(data) {
+      let keys = data.keys();
+      return keys.hasAll(['id', 'title', 'slug', 'shortDescription', 'content', 'authorId', 'authorName', 'categorySlug', 'status', 'createdAt', 'updatedAt'])
+        && keys.hasOnly([
+          'id', 'title', 'slug', 'featuredImage', 'featuredImageAlt', 'shortDescription', 'content',
+          'summary', 'productOverview', 'designQuality', 'performanceExperience', 'whoShouldBuy', 'whoMightSkip', 'finalVerdict',
+          'specs', 'pros', 'cons', 'faqs',
+          'authorId', 'authorName', 'authorBio', 'authorAvatar', 'categorySlug', 'subcategorySlug', 'tags', 'status', 'publishedAt', 'scheduledAt',
+          'productId', 'productName', 'productRating', 'ratingVerified', 'amazonUrl', 'affiliateLinkId',
+          'seoTitle', 'metaDescription', 'focusKeywords', 'canonicalUrl', 'ogImage', 'noIndex', 'bestPick', 'featured', 'pinned',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 300
+        && isValidSlug(data.slug)
+        && (!('featuredImage' in data) || isValidOptionalUrl(data.featuredImage))
+        && (!('featuredImageAlt' in data) || (data.featuredImageAlt is string && data.featuredImageAlt.size() <= 400))
+        && data.shortDescription is string && data.shortDescription.size() <= 1000
+        && data.content is string && data.content.size() <= 250000
+        && (!('summary' in data) || (data.summary is string && data.summary.size() <= 3000))
+        && (!('productOverview' in data) || (data.productOverview is string && data.productOverview.size() <= 10000))
+        && (!('designQuality' in data) || (data.designQuality is string && data.designQuality.size() <= 10000))
+        && (!('performanceExperience' in data) || (data.performanceExperience is string && data.performanceExperience.size() <= 10000))
+        && (!('whoShouldBuy' in data) || (data.whoShouldBuy is string && data.whoShouldBuy.size() <= 3000))
+        && (!('whoMightSkip' in data) || (data.whoMightSkip is string && data.whoMightSkip.size() <= 3000))
+        && (!('finalVerdict' in data) || (data.finalVerdict is string && data.finalVerdict.size() <= 4000))
+        && (!('specs' in data) || (data.specs is list && data.specs.size() <= 40 && (data.specs.size() == 0 || data.specs[0] is map)))
+        && (!('pros' in data) || (data.pros is list && data.pros.size() <= 30 && (data.pros.size() == 0 || data.pros[0] is string)))
+        && (!('cons' in data) || (data.cons is list && data.cons.size() <= 30 && (data.cons.size() == 0 || data.cons[0] is string)))
+        && (!('faqs' in data) || (data.faqs is list && data.faqs.size() <= 30 && (data.faqs.size() == 0 || data.faqs[0] is map)))
+        && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 120
+        && (!('authorBio' in data) || (data.authorBio is string && data.authorBio.size() <= 600))
+        && (!('authorAvatar' in data) || isValidOptionalUrl(data.authorAvatar))
+        && isValidSlug(data.categorySlug)
+        && (!('subcategorySlug' in data) || (data.subcategorySlug is string && data.subcategorySlug.size() <= 100))
+        && (!('tags' in data) || (data.tags is list && data.tags.size() <= 20 && (data.tags.size() == 0 || data.tags[0] is string)))
+        && data.status in ['published', 'draft', 'scheduled', 'unpublished']
+        && (!('publishedAt' in data) || (data.publishedAt is string && data.publishedAt.size() <= 64))
+        && (!('scheduledAt' in data) || (data.scheduledAt is string && data.scheduledAt.size() <= 64))
+        && (!('productId' in data) || (data.productId is string && data.productId.size() <= 128))
+        && (!('productName' in data) || (data.productName is string && data.productName.size() <= 300))
+        && (!('productRating' in data) || (data.productRating is number && data.productRating >= 0 && data.productRating <= 5))
+        && (!('ratingVerified' in data) || data.ratingVerified is bool)
+        && (!('amazonUrl' in data) || isValidOptionalUrl(data.amazonUrl))
+        && (!('affiliateLinkId' in data) || (data.affiliateLinkId is string && data.affiliateLinkId.size() <= 128))
+        && (!('seoTitle' in data) || (data.seoTitle is string && data.seoTitle.size() <= 200))
+        && (!('metaDescription' in data) || (data.metaDescription is string && data.metaDescription.size() <= 500))
+        && (!('focusKeywords' in data) || (data.focusKeywords is string && data.focusKeywords.size() <= 500))
+        && (!('canonicalUrl' in data) || (data.canonicalUrl is string && data.canonicalUrl.size() <= 1000))
+        && (!('ogImage' in data) || isValidOptionalUrl(data.ogImage))
+        && (!('noIndex' in data) || data.noIndex is bool)
+        && (!('bestPick' in data) || data.bestPick is bool)
+        && (!('featured' in data) || data.featured is bool)
+        && (!('pinned' in data) || data.pinned is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMedia(data) {
+      return data.keys().hasAll(['id', 'filename', 'url', 'altText', 'mimeType', 'sizeBytes', 'uploadedBy', 'createdAt'])
+        && data.keys().hasOnly(['id', 'filename', 'url', 'altText', 'mimeType', 'sizeBytes', 'uploadedBy', 'createdAt'])
+        && isValidId(data.id)
+        && data.filename is string && data.filename.size() >= 1 && data.filename.size() <= 240
+        && isValidOptionalUrl(data.url)
+        && data.altText is string && data.altText.size() <= 300
+        && data.mimeType in [
+          'image/jpeg', 'image/jpg', 'image/pjpeg',
+          'image/png', 'image/x-png',
+          'image/webp',
+          'image/gif',
+          'image/svg+xml',
+          'image/avif',
+          'image/bmp', 'image/x-ms-bmp',
+          'image/x-icon', 'image/vnd.microsoft.icon', 'image/ico',
+          'image/tiff', 'image/x-tiff',
+          'image/apng',
+          'image/heic', 'image/heif', 'image/jxl'
+        ]
+        && data.sizeBytes is number && data.sizeBytes >= 0 && data.sizeBytes <= 20000000
+        && isValidId(data.uploadedBy)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAffiliateLink(data) {
+      return data.keys().hasAll(['id', 'label', 'destinationUrl', 'clicks', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'label', 'destinationUrl', 'productId', 'productName', 'clicks', 'active', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 180
+        && isValidOptionalUrl(data.destinationUrl)
+        && (!('productId' in data) || (data.productId is string && data.productId.size() <= 128))
+        && (!('productName' in data) || (data.productName is string && data.productName.size() <= 180))
+        && data.clicks is number && data.clicks >= 0
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSubscriber(data) {
+      return data.keys().hasAll(['id', 'email', 'status', 'source', 'createdAt'])
+        && data.keys().hasOnly(['id', 'email', 'status', 'source', 'consentGiven', 'consentText', 'consentTimestamp', 'createdAt'])
+        && isValidId(data.id)
+        && isValidEmail(data.email)
+        && data.status in ['subscribed', 'unsubscribed']
+        && data.source is string && data.source.size() >= 1 && data.source.size() <= 80
+        && (!('consentGiven' in data) || data.consentGiven is bool)
+        && (!('consentText' in data) || (data.consentText is string && data.consentText.size() <= 300))
+        && (!('consentTimestamp' in data) || (data.consentTimestamp is string && data.consentTimestamp.size() <= 64))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidContactMessage(data) {
+      return data.keys().hasAll(['id', 'name', 'email', 'subject', 'message', 'read', 'createdAt'])
+        && data.keys().hasOnly(['id', 'name', 'email', 'subject', 'message', 'read', 'createdAt'])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && isValidEmail(data.email)
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 200
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 4000
+        && data.read is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSiteSetting(data) {
+      return data.keys().hasAll(['id', 'data', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'data', 'updatedAt'])
+        && data.id in ['global', 'homepage']
+        && data.data is map && data.data.size() <= 100
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidActivityLog(data) {
+      return data.keys().hasAll(['id', 'actorId', 'actorName', 'action', 'targetType', 'targetTitle', 'createdAt'])
+        && data.keys().hasOnly(['id', 'actorId', 'actorName', 'action', 'targetType', 'targetTitle', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.actorId)
+        && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120
+        && data.action is string && data.action.size() >= 1 && data.action.size() <= 120
+        && data.targetType is string && data.targetType.size() >= 1 && data.targetType.size() <= 60
+        && data.targetTitle is string && data.targetTitle.size() >= 1 && data.targetTitle.size() <= 220
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPublicAuthor(data) {
+      return data.keys().hasAll(['id', 'displayName', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'displayName', 'bio', 'avatarUrl', 'coverImageUrl', 'roleLabel', 'expertise', 'location', 'websiteUrl', 'socialInstagram', 'socialPinterest', 'socialLinkedin', 'updatedAt'])
+        && isValidId(data.id)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && (!('bio' in data) || (data.bio is string && data.bio.size() <= 600))
+        && (!('avatarUrl' in data) || isValidOptionalUrl(data.avatarUrl))
+        && (!('coverImageUrl' in data) || isValidOptionalUrl(data.coverImageUrl))
+        && (!('roleLabel' in data) || (data.roleLabel is string && data.roleLabel.size() <= 80))
+        && (!('expertise' in data) || (data.expertise is string && data.expertise.size() <= 160))
+        && (!('location' in data) || (data.location is string && data.location.size() <= 100))
+        && (!('websiteUrl' in data) || isValidOptionalUrl(data.websiteUrl))
+        && (!('socialInstagram' in data) || isValidOptionalUrl(data.socialInstagram))
+        && (!('socialPinterest' in data) || isValidOptionalUrl(data.socialPinterest))
+        && (!('socialLinkedin' in data) || isValidOptionalUrl(data.socialLinkedin))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidArticleStat(data) {
+      return data.keys().hasAll(['id', 'articleId', 'views', 'sourceGoogle', 'sourcePinterest', 'sourceDirect', 'sourceReferral', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'articleId', 'slug', 'views', 'sourceGoogle', 'sourcePinterest', 'sourceDirect', 'sourceReferral', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.articleId)
+        && (!('slug' in data) || (data.slug is string && data.slug.size() <= 160))
+        && data.views is number && data.views >= 0
+        && data.sourceGoogle is number && data.sourceGoogle >= 0
+        && data.sourcePinterest is number && data.sourcePinterest >= 0
+        && data.sourceDirect is number && data.sourceDirect >= 0
+        && data.sourceReferral is number && data.sourceReferral >= 0
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCategoryPoll(data) {
+      return data.keys().hasAll(['id', 'categorySlug', 'option0', 'option1', 'option2', 'option3', 'totalVotes', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'categorySlug', 'option0', 'option1', 'option2', 'option3', 'totalVotes', 'updatedAt'])
+        && isValidSlug(data.id)
+        && isValidSlug(data.categorySlug)
+        && data.option0 is int && data.option0 >= 0
+        && data.option1 is int && data.option1 >= 0
+        && data.option2 is int && data.option2 >= 0
+        && data.option3 is int && data.option3 >= 0
+        && data.totalVotes is int && data.totalVotes >= 0
+        && (data.option0 + data.option1 + data.option2 + data.option3) == data.totalVotes
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidArticleRevision(data) {
+      return data.keys().hasAll(['id', 'articleId', 'title', 'content', 'status', 'editorId', 'editorName', 'createdAt'])
+        && data.keys().hasOnly(['id', 'articleId', 'title', 'slug', 'shortDescription', 'summary', 'content', 'status', 'editorId', 'editorName', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.articleId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 300
+        && (!('slug' in data) || (data.slug is string && data.slug.size() <= 160))
+        && (!('shortDescription' in data) || (data.shortDescription is string && data.shortDescription.size() <= 1000))
+        && (!('summary' in data) || (data.summary is string && data.summary.size() <= 3000))
+        && data.content is string && data.content.size() <= 250000
+        && data.status in ['published', 'draft', 'scheduled', 'unpublished']
+        && isValidId(data.editorId)
+        && data.editorName is string && data.editorName.size() >= 1 && data.editorName.size() <= 120
+        && data.createdAt is timestamp;
+    }
+
+    function isValidArticleTemplate(data) {
+      return data.keys().hasAll(['id', 'name', 'contentTemplate', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'description', 'categorySlug', 'summaryTemplate', 'contentTemplate', 'specs', 'faqs', 'createdBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 140
+        && (!('description' in data) || (data.description is string && data.description.size() <= 400))
+        && (!('categorySlug' in data) || (data.categorySlug is string && data.categorySlug.size() <= 100))
+        && (!('summaryTemplate' in data) || (data.summaryTemplate is string && data.summaryTemplate.size() <= 2000))
+        && data.contentTemplate is string && data.contentTemplate.size() <= 120000
+        && (!('specs' in data) || (data.specs is list && data.specs.size() <= 40 && (data.specs.size() == 0 || data.specs[0] is map)))
+        && (!('faqs' in data) || (data.faqs is list && data.faqs.size() <= 30 && (data.faqs.size() == 0 || data.faqs[0] is map)))
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRedirectRule(data) {
+      return data.keys().hasAll(['id', 'fromPath', 'toPath', 'statusCode', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'fromPath', 'toPath', 'statusCode', 'active', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.fromPath is string && data.fromPath.size() >= 1 && data.fromPath.size() <= 300
+        && data.toPath is string && data.toPath.size() >= 1 && data.toPath.size() <= 1000
+        && data.statusCode in [301, 302]
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidArticleComment(data) {
+      return data.keys().hasAll(['id', 'articleId', 'articleSlug', 'authorName', 'content', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'articleId', 'articleSlug', 'authorName', 'content', 'rating', 'helpful', 'kind', 'parentId', 'topic', 'isOfficial', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.articleId)
+        && data.articleSlug is string && data.articleSlug.size() >= 1 && data.articleSlug.size() <= 160
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
+        && data.content is string && data.content.size() >= 2 && data.content.size() <= 2000
+        && (!('rating' in data) || (data.rating is number && data.rating >= 0 && data.rating <= 5))
+        && (!('helpful' in data) || data.helpful is bool)
+        && (!('kind' in data) || data.kind in ['thought', 'question', 'answer'])
+        && (!('parentId' in data) || (isValidId(data.parentId) && data.parentId != data.id))
+        && (!('kind' in data) || data.kind != 'answer' || ('parentId' in data))
+        && (!('topic' in data) || (data.topic is string && data.topic.size() <= 40))
+        && (!('isOfficial' in data) || data.isOfficial is bool)
+        && data.status in ['pending', 'approved', 'spam']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAffiliateClick(data) {
+      return data.keys().hasAll(['id', 'source', 'createdAt'])
+        && data.keys().hasOnly(['id', 'productId', 'productName', 'articleId', 'articleSlug', 'affiliateLinkId', 'source', 'createdAt'])
+        && isValidId(data.id)
+        && (!('productId' in data) || (data.productId is string && data.productId.size() <= 128))
+        && (!('productName' in data) || (data.productName is string && data.productName.size() <= 220))
+        && (!('articleId' in data) || (data.articleId is string && data.articleId.size() <= 128))
+        && (!('articleSlug' in data) || (data.articleSlug is string && data.articleSlug.size() <= 160))
+        && (!('affiliateLinkId' in data) || (data.affiliateLinkId is string && data.affiliateLinkId.size() <= 128))
+        && data.source is string && data.source.size() >= 1 && data.source.size() <= 80
+        && data.createdAt is timestamp;
+    }
+
+    // =========================================================================
+    // Collection Rules
+    // =========================================================================
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isSuperAdmin() || (isVerifiedUser() && request.auth.uid == userId));
+      allow list: if isSuperAdmin();
+
+      allow create: if isValidId(userId)
+        && isVerifiedUser()
+        && isValidUser(incoming())
+        && incoming().uid == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin()
+          || (
+            request.auth.uid == userId
+            && incoming().email.lower() == request.auth.token.email.lower()
+            && (
+              (isBootstrappedSuperAdmin() && incoming().role == 'super_admin' && incoming().status == 'active')
+              || (
+                exists(/databases/$(database)/documents/roleAssignments/$(request.auth.token.email.lower()))
+                && get(/databases/$(database)/documents/roleAssignments/$(request.auth.token.email.lower())).data.status == 'active'
+                && incoming().role == get(/databases/$(database)/documents/roleAssignments/$(request.auth.token.email.lower())).data.role
+                && incoming().status == 'active'
+              )
+            )
+          )
+        );
+
+      allow update: if isValidId(userId)
+        && isVerifiedUser()
+        && isValidUser(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isSuperAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'status', 'bio', 'avatarUrl', 'updatedAt']))
+          || (
+            request.auth.uid == userId
+            && incoming().role == existing().role
+            && incoming().status == existing().status
+            && incoming().email == existing().email
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'bio', 'avatarUrl', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(userId) && isSuperAdmin() && request.auth.uid != userId;
+    }
+
+    match /roleAssignments/{emailKey} {
+      allow get: if isSuperAdmin() || (isVerifiedUser() && request.auth.token.email.lower() == emailKey.lower());
+      allow list: if isSuperAdmin();
+      allow create: if isValidEmail(emailKey)
+        && isSuperAdmin()
+        && isValidRoleAssignment(incoming())
+        && incoming().email.lower() == emailKey.lower()
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidEmail(emailKey)
+        && isSuperAdmin()
+        && isValidRoleAssignment(incoming())
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'status', 'updatedAt']);
+      allow delete: if isValidEmail(emailKey) && isSuperAdmin();
+    }
+
+    match /categories/{categoryId} {
+      allow get: if isValidId(categoryId);
+      allow list: if true;
+      allow create: if (isSuperAdmin() || isEditor())
+        && isValidId(categoryId)
+        && isValidCategory(incoming())
+        && incoming().id == categoryId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if (isSuperAdmin() || isEditor())
+        && isValidId(categoryId)
+        && isValidCategory(incoming())
+        && ((!('id' in existing()) || !isValidId(existing().id)) ? incoming().id == categoryId : incoming().id == existing().id)
+        && ((!('createdAt' in existing()) || !(existing().createdAt is timestamp)) ? incoming().createdAt == request.time : incoming().createdAt == existing().createdAt)
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'slug', 'description', 'bannerImage', 'bannerAlt', 'parentSlug', 'seoTitle', 'seoDescription', 'sortOrder', 'updatedAt'])
+          || (
+            incoming().diff(existing()).addedKeys().hasOnly(['id', 'createdAt', 'name', 'slug', 'description', 'bannerImage', 'bannerAlt', 'parentSlug', 'seoTitle', 'seoDescription', 'sortOrder', 'updatedAt'])
+            && incoming().diff(existing()).changedKeys().hasOnly(['id', 'name', 'slug', 'description', 'bannerImage', 'bannerAlt', 'parentSlug', 'seoTitle', 'seoDescription', 'sortOrder', 'createdAt', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(categoryId) && (isSuperAdmin() || isEditor());
+    }
+
+    match /products/{productId} {
+      allow get: if isValidId(productId);
+      allow list: if true;
+      allow create: if (isSuperAdmin() || isEditor())
+        && isValidId(productId)
+        && isValidProduct(incoming())
+        && incoming().id == productId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if (isSuperAdmin() || isEditor())
+        && isValidId(productId)
+        && isValidProduct(incoming())
+        && ((!('id' in existing()) || !isValidId(existing().id)) ? incoming().id == productId : incoming().id == existing().id)
+        && ((!('createdAt' in existing()) || !(existing().createdAt is timestamp)) ? incoming().createdAt == request.time : incoming().createdAt == existing().createdAt)
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'brand', 'image', 'imageAlt', 'morePhotos', 'description',
+            'categorySlug', 'subcategorySlug', 'price', 'priceNotePrivate', 'rating', 'ratingVerified',
+            'marketplace', 'asin', 'amazonUrl', 'network', 'brandStorefrontUrl', 'pros', 'cons',
+            'affiliateLinkId', 'relatedArticleSlug', 'featured', 'editorsFavorite', 'updatedAt'
+          ])
+          || (
+            incoming().diff(existing()).addedKeys().hasOnly([
+              'id', 'createdAt',
+              'name', 'brand', 'image', 'imageAlt', 'morePhotos', 'description',
+              'categorySlug', 'subcategorySlug', 'price', 'priceNotePrivate', 'rating', 'ratingVerified',
+              'marketplace', 'asin', 'amazonUrl', 'network', 'brandStorefrontUrl', 'pros', 'cons',
+              'affiliateLinkId', 'relatedArticleSlug', 'featured', 'editorsFavorite', 'updatedAt'
+            ])
+            && incoming().diff(existing()).changedKeys().hasOnly([
+              'id', 'name', 'brand', 'image', 'imageAlt', 'morePhotos', 'description',
+              'categorySlug', 'subcategorySlug', 'price', 'priceNotePrivate', 'rating', 'ratingVerified',
+              'marketplace', 'asin', 'amazonUrl', 'network', 'brandStorefrontUrl', 'pros', 'cons',
+              'affiliateLinkId', 'relatedArticleSlug', 'featured', 'editorsFavorite', 'createdAt', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(productId) && (isSuperAdmin() || isEditor());
+    }
+
+    match /articles/{articleId} {
+      allow get: if isValidId(articleId)
+        && (resource == null || existing().status == 'published' || isSuperAdmin() || isEditor() || (isAuthor() && existing().authorId == request.auth.uid));
+      allow list: if existing().status == 'published'
+        || isSuperAdmin()
+        || isEditor()
+        || (isAuthor() && existing().authorId == request.auth.uid);
+
+      allow create: if request.auth != null
+        && isValidId(articleId)
+        && isValidArticle(incoming())
+        && incoming().id == articleId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isSuperAdmin() || isEditor() || (isAuthor() && incoming().authorId == request.auth.uid));
+
+      allow update: if request.auth != null
+        && isValidId(articleId)
+        && isValidArticle(incoming())
+        && ((!('id' in existing()) || !(existing().id is string) || existing().id == '') ? incoming().id == articleId : incoming().id == existing().id)
+        && ((!('createdAt' in existing()) || !(existing().createdAt is timestamp)) ? incoming().createdAt == request.time : incoming().createdAt == existing().createdAt)
+        && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin()
+          || isEditor()
+          || (
+            isAuthor()
+            && existing().authorId == request.auth.uid
+            && incoming().authorId == existing().authorId
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'slug', 'featuredImage', 'featuredImageAlt', 'shortDescription', 'content',
+              'summary', 'productOverview', 'designQuality', 'performanceExperience', 'whoShouldBuy', 'whoMightSkip', 'finalVerdict',
+              'specs', 'pros', 'cons', 'faqs',
+              'authorName', 'authorBio', 'authorAvatar', 'categorySlug', 'subcategorySlug', 'tags', 'status', 'publishedAt', 'scheduledAt',
+              'productId', 'productName', 'productRating', 'ratingVerified', 'amazonUrl', 'affiliateLinkId',
+              'seoTitle', 'metaDescription', 'focusKeywords', 'canonicalUrl', 'ogImage', 'noIndex', 'bestPick', 'featured', 'pinned',
+              'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(articleId) && (isSuperAdmin() || isEditor() || (isAuthor() && existing().authorId == request.auth.uid));
+    }
+
+    match /media/{mediaId} {
+      allow get: if isValidId(mediaId) && isTeamMember();
+      allow list: if isTeamMember();
+      allow create: if isTeamMember()
+        && isValidId(mediaId)
+        && isValidMedia(incoming())
+        && incoming().id == mediaId
+        && incoming().uploadedBy == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if isTeamMember()
+        && isValidId(mediaId)
+        && isValidMedia(incoming())
+        && incoming().id == existing().id
+        && incoming().uploadedBy == existing().uploadedBy
+        && incoming().createdAt == existing().createdAt
+        && (
+          ((isSuperAdmin() || isEditor()) && incoming().diff(existing()).affectedKeys().hasOnly(['altText', 'filename', 'url']))
+          || (incoming().uploadedBy == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['altText', 'filename']))
+        );
+      allow delete: if isValidId(mediaId) && (isSuperAdmin() || isEditor() || (isAuthor() && existing().uploadedBy == request.auth.uid));
+    }
+
+    match /affiliateLinks/{linkId} {
+      allow get: if isValidId(linkId);
+      allow list: if true;
+      allow create: if (isSuperAdmin() || isEditor())
+        && isValidId(linkId)
+        && isValidAffiliateLink(incoming())
+        && incoming().id == linkId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(linkId)
+        && isValidAffiliateLink(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          ((isSuperAdmin() || isEditor()) && incoming().diff(existing()).affectedKeys().hasOnly(['label', 'destinationUrl', 'productId', 'productName', 'clicks', 'active', 'updatedAt']))
+          || (
+            existing().active == true
+            && incoming().diff(existing()).affectedKeys().hasOnly(['clicks', 'updatedAt'])
+            && incoming().clicks == existing().clicks + 1
+          )
+        );
+      allow delete: if isValidId(linkId) && (isSuperAdmin() || isEditor());
+    }
+
+    match /subscribers/{subscriberId} {
+      allow get: if isValidId(subscriberId) && isSuperAdmin();
+      allow list: if isSuperAdmin();
+      allow create: if isValidId(subscriberId)
+        && isValidSubscriber(incoming())
+        && incoming().id == subscriberId
+        && (incoming().status == 'subscribed' || isSuperAdmin())
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(subscriberId)
+        && isSuperAdmin()
+        && isValidSubscriber(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'email', 'source', 'consentGiven', 'consentText', 'consentTimestamp']);
+      allow delete: if isValidId(subscriberId) && isSuperAdmin();
+    }
+
+    match /contactMessages/{messageId} {
+      allow get: if isValidId(messageId) && isSuperAdmin();
+      allow list: if isSuperAdmin();
+      allow create: if isValidId(messageId)
+        && isValidContactMessage(incoming())
+        && incoming().id == messageId
+        && incoming().read == false
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(messageId)
+        && isSuperAdmin()
+        && isValidContactMessage(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+      allow delete: if isValidId(messageId) && isSuperAdmin();
+    }
+
+    match /siteSettings/{settingId} {
+      allow get: if settingId in ['global', 'homepage'];
+      allow list: if true;
+      allow create: if isSuperAdmin()
+        && settingId in ['global', 'homepage']
+        && isValidSiteSetting(incoming())
+        && incoming().id == settingId
+        && incoming().updatedAt == request.time;
+      allow update: if isSuperAdmin()
+        && settingId in ['global', 'homepage']
+        && isValidSiteSetting(incoming())
+        && incoming().id == existing().id
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['data', 'updatedAt']);
+      allow delete: if isSuperAdmin() && settingId in ['global', 'homepage'];
+    }
+
+    match /activityLogs/{logId} {
+      allow get: if isValidId(logId) && isTeamMember();
+      allow list: if isTeamMember();
+      allow create: if isTeamMember()
+        && isValidId(logId)
+        && isValidActivityLog(incoming())
+        && incoming().id == logId
+        && incoming().actorId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(logId) && isSuperAdmin();
+    }
+
+    match /publicAuthors/{authorId} {
+      allow get: if isValidId(authorId);
+      allow list: if true;
+      allow create: if isTeamMember()
+        && isValidId(authorId)
+        && isValidPublicAuthor(incoming())
+        && incoming().id == authorId
+        && incoming().updatedAt == request.time
+        && (isSuperAdmin() || isEditor() || authorId == request.auth.uid);
+      allow update: if isTeamMember()
+        && isValidId(authorId)
+        && isValidPublicAuthor(incoming())
+        && incoming().id == existing().id
+        && incoming().updatedAt == request.time
+        && (isSuperAdmin() || isEditor() || authorId == request.auth.uid)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'bio', 'avatarUrl', 'coverImageUrl', 'roleLabel', 'expertise', 'location', 'websiteUrl', 'socialInstagram', 'socialPinterest', 'socialLinkedin', 'updatedAt']);
+      allow delete: if isValidId(authorId) && (isSuperAdmin() || isEditor());
+    }
+
+    match /articleStats/{articleId} {
+      allow get: if isValidId(articleId);
+      allow list: if true;
+      allow create: if isValidId(articleId)
+        && isValidArticleStat(incoming())
+        && incoming().id == articleId
+        && incoming().articleId == articleId
+        && incoming().views == 1
+        && incoming().sourceGoogle <= 1
+        && incoming().sourcePinterest <= 1
+        && incoming().sourceDirect <= 1
+        && incoming().sourceReferral <= 1
+        && (incoming().sourceGoogle + incoming().sourcePinterest + incoming().sourceDirect + incoming().sourceReferral) == 1
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(articleId)
+        && isValidArticleStat(incoming())
+        && incoming().id == existing().id
+        && incoming().articleId == existing().articleId
+        && incoming().updatedAt == request.time
+        && incoming().views == existing().views + 1
+        && incoming().sourceGoogle >= existing().sourceGoogle && incoming().sourceGoogle <= existing().sourceGoogle + 1
+        && incoming().sourcePinterest >= existing().sourcePinterest && incoming().sourcePinterest <= existing().sourcePinterest + 1
+        && incoming().sourceDirect >= existing().sourceDirect && incoming().sourceDirect <= existing().sourceDirect + 1
+        && incoming().sourceReferral >= existing().sourceReferral && incoming().sourceReferral <= existing().sourceReferral + 1
+        && (
+          (incoming().sourceGoogle - existing().sourceGoogle)
+          + (incoming().sourcePinterest - existing().sourcePinterest)
+          + (incoming().sourceDirect - existing().sourceDirect)
+          + (incoming().sourceReferral - existing().sourceReferral)
+        ) == 1
+        && incoming().diff(existing()).affectedKeys().hasOnly(['views', 'sourceGoogle', 'sourcePinterest', 'sourceDirect', 'sourceReferral', 'slug', 'updatedAt']);
+      allow delete: if isValidId(articleId) && (isSuperAdmin() || isEditor());
+    }
+
+    match /articleRevisions/{revisionId} {
+      allow get: if isValidId(revisionId) && isTeamMember();
+      allow list: if isTeamMember();
+      allow create: if isTeamMember()
+        && isValidId(revisionId)
+        && isValidArticleRevision(incoming())
+        && incoming().id == revisionId
+        && incoming().editorId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(revisionId) && (isSuperAdmin() || isEditor());
+    }
+
+    match /articleTemplates/{templateId} {
+      allow get: if isValidId(templateId) && isTeamMember();
+      allow list: if isTeamMember();
+      allow create: if isTeamMember()
+        && isValidId(templateId)
+        && isValidArticleTemplate(incoming())
+        && incoming().id == templateId
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isTeamMember()
+        && isValidId(templateId)
+        && isValidArticleTemplate(incoming())
+        && incoming().id == existing().id
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isSuperAdmin() || isEditor() || existing().createdBy == request.auth.uid)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'categorySlug', 'summaryTemplate', 'contentTemplate', 'specs', 'faqs', 'updatedAt']);
+      allow delete: if isValidId(templateId) && (isSuperAdmin() || isEditor() || (isAuthor() && existing().createdBy == request.auth.uid));
+    }
+
+    match /redirects/{redirectId} {
+      allow get: if isValidId(redirectId);
+      allow list: if true;
+      allow create: if (isSuperAdmin() || isEditor())
+        && isValidId(redirectId)
+        && isValidRedirectRule(incoming())
+        && incoming().id == redirectId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if (isSuperAdmin() || isEditor())
+        && isValidId(redirectId)
+        && isValidRedirectRule(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['fromPath', 'toPath', 'statusCode', 'active', 'updatedAt']);
+      allow delete: if isValidId(redirectId) && (isSuperAdmin() || isEditor());
+    }
+
+    match /articleComments/{commentId} {
+      allow get: if isValidId(commentId) && (resource == null || existing().status == 'approved' || isSuperAdmin() || isEditor());
+      allow list: if existing().status == 'approved' || isSuperAdmin() || isEditor();
+      allow create: if isValidId(commentId)
+        && isValidArticleComment(incoming())
+        && incoming().id == commentId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (
+            incoming().status == 'pending'
+            && (!('isOfficial' in incoming()) || incoming().isOfficial == false)
+            && (
+              !('parentId' in incoming())
+              || (
+                exists(/databases/$(database)/documents/articleComments/$(incoming().parentId))
+                && get(/databases/$(database)/documents/articleComments/$(incoming().parentId)).data.status == 'approved'
+                && get(/databases/$(database)/documents/articleComments/$(incoming().parentId)).data.articleId == incoming().articleId
+              )
+            )
+          )
+          || (
+            isTeamMember()
+            && incoming().status in ['approved', 'pending']
+            && (
+              !('parentId' in incoming())
+              || (
+                exists(/databases/$(database)/documents/articleComments/$(incoming().parentId))
+                && get(/databases/$(database)/documents/articleComments/$(incoming().parentId)).data.articleId == incoming().articleId
+              )
+            )
+          )
+        );
+      allow update: if (isSuperAdmin() || isEditor())
+        && isValidId(commentId)
+        && isValidArticleComment(incoming())
+        && incoming().id == existing().id
+        && incoming().articleId == existing().articleId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().get('parentId', '') == existing().get('parentId', '')
+        && incoming().get('isOfficial', false) == existing().get('isOfficial', false)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'content', 'topic', 'kind', 'updatedAt']);
+      allow delete: if isValidId(commentId) && (isSuperAdmin() || isEditor());
+    }
+
+    match /affiliateClicks/{clickId} {
+      allow get: if isValidId(clickId) && (isSuperAdmin() || isEditor());
+      allow list: if isSuperAdmin() || isEditor();
+      allow create: if isValidId(clickId)
+        && isValidAffiliateClick(incoming())
+        && incoming().id == clickId
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(clickId) && isSuperAdmin();
+    }
+
+    match /categoryPolls/{pollId} {
+      allow get: if isValidSlug(pollId);
+      allow list: if isTeamMember();
+      allow create: if isValidSlug(pollId)
+        && isValidCategoryPoll(incoming())
+        && incoming().id == pollId
+        && incoming().categorySlug == pollId
+        && incoming().totalVotes == 1
+        && incoming().option0 <= 1
+        && incoming().option1 <= 1
+        && incoming().option2 <= 1
+        && incoming().option3 <= 1
+        && incoming().updatedAt == request.time;
+      allow update: if isValidSlug(pollId)
+        && isValidCategoryPoll(incoming())
+        && incoming().id == existing().id
+        && incoming().categorySlug == existing().categorySlug
+        && incoming().updatedAt == request.time
+        && incoming().totalVotes == existing().totalVotes + 1
+        && incoming().option0 >= existing().option0 && incoming().option0 <= existing().option0 + 1
+        && incoming().option1 >= existing().option1 && incoming().option1 <= existing().option1 + 1
+        && incoming().option2 >= existing().option2 && incoming().option2 <= existing().option2 + 1
+        && incoming().option3 >= existing().option3 && incoming().option3 <= existing().option3 + 1
+        && incoming().diff(existing()).affectedKeys().hasOnly(['option0', 'option1', 'option2', 'option3', 'totalVotes', 'updatedAt']);
+      allow delete: if isValidSlug(pollId) && isSuperAdmin();
+    }
+  }
+}

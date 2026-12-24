@@ -1,0 +1,8 @@
+{
+  "name": "SoftLifePicks",
+  "description": "Soft, Simple Picks for a Beautiful Life — Feminine lifestyle product reviews, curated beauty, fashion, and home decor recommendations.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

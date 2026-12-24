@@ -1,0 +1,455 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Authenticated CMS user with role-based access control.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["super_admin", "editor", "author"] },
+        "status": { "type": "string", "enum": ["active", "disabled"] },
+        "bio": { "type": "string", "maxLength": 600 },
+        "avatarUrl": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "status", "createdAt", "updatedAt"]
+    },
+    "RoleAssignment": {
+      "title": "RoleAssignment",
+      "description": "Pre-authorized CMS role assignment keyed by normalized lowercase email.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["super_admin", "editor", "author"] },
+        "status": { "type": "string", "enum": ["active", "disabled"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "displayName", "role", "status", "createdAt", "updatedAt"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Top-level lifestyle category or subcategory.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 100, "pattern": "^[a-z0-9\\-]+$" },
+        "description": { "type": "string", "maxLength": 1000 },
+        "bannerImage": { "type": "string", "maxLength": 2000 },
+        "bannerAlt": { "type": "string", "maxLength": 300 },
+        "parentSlug": { "type": "string", "maxLength": 100 },
+        "seoTitle": { "type": "string", "maxLength": 200 },
+        "seoDescription": { "type": "string", "maxLength": 500 },
+        "sortOrder": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "slug", "description", "parentSlug", "sortOrder", "createdAt", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Curated lifestyle product with Amazon affiliate destination.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "brand": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "image": { "type": "string", "maxLength": 2000 },
+        "imageAlt": { "type": "string", "maxLength": 300 },
+        "morePhotos": { "type": "array" },
+        "description": { "type": "string", "maxLength": 1500 },
+        "categorySlug": { "type": "string", "minLength": 1, "maxLength": 100, "pattern": "^[a-z0-9\\-]+$" },
+        "subcategorySlug": { "type": "string", "maxLength": 100 },
+        "price": { "type": "string", "maxLength": 40 },
+        "priceNotePrivate": { "type": "string", "maxLength": 80 },
+        "rating": { "type": "number" },
+        "ratingVerified": { "type": "boolean" },
+        "marketplace": { "type": "string", "maxLength": 120 },
+        "asin": { "type": "string", "maxLength": 30 },
+        "amazonUrl": { "type": "string", "maxLength": 2000 },
+        "network": { "type": "string", "maxLength": 60 },
+        "brandStorefrontUrl": { "type": "string", "maxLength": 2000 },
+        "pros": { "type": "array" },
+        "cons": { "type": "array" },
+        "affiliateLinkId": { "type": "string", "maxLength": 128 },
+        "relatedArticleSlug": { "type": "string", "maxLength": 160 },
+        "featured": { "type": "boolean" },
+        "editorsFavorite": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "brand", "image", "description", "categorySlug", "price", "rating", "ratingVerified", "amazonUrl", "featured", "editorsFavorite", "createdAt", "updatedAt"]
+    },
+    "Article": {
+      "title": "Article",
+      "description": "Editorial product review article with structured review blocks and SEO settings.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-z0-9\\-]+$" },
+        "featuredImage": { "type": "string", "maxLength": 2000 },
+        "featuredImageAlt": { "type": "string", "maxLength": 400 },
+        "shortDescription": { "type": "string", "maxLength": 1000 },
+        "content": { "type": "string", "maxLength": 250000 },
+        "summary": { "type": "string", "maxLength": 3000 },
+        "productOverview": { "type": "string", "maxLength": 10000 },
+        "designQuality": { "type": "string", "maxLength": 10000 },
+        "performanceExperience": { "type": "string", "maxLength": 10000 },
+        "whoShouldBuy": { "type": "string", "maxLength": 3000 },
+        "whoMightSkip": { "type": "string", "maxLength": 3000 },
+        "finalVerdict": { "type": "string", "maxLength": 4000 },
+        "specs": { "type": "array" },
+        "pros": { "type": "array" },
+        "cons": { "type": "array" },
+        "faqs": { "type": "array" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "categorySlug": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "subcategorySlug": { "type": "string", "maxLength": 100 },
+        "tags": { "type": "array" },
+        "status": { "type": "string", "enum": ["published", "draft", "scheduled", "unpublished"] },
+        "publishedAt": { "type": "string", "maxLength": 64 },
+        "scheduledAt": { "type": "string", "maxLength": 64 },
+        "productId": { "type": "string", "maxLength": 128 },
+        "productName": { "type": "string", "maxLength": 300 },
+        "productRating": { "type": "number" },
+        "ratingVerified": { "type": "boolean" },
+        "amazonUrl": { "type": "string", "maxLength": 2000 },
+        "affiliateLinkId": { "type": "string", "maxLength": 128 },
+        "seoTitle": { "type": "string", "maxLength": 200 },
+        "metaDescription": { "type": "string", "maxLength": 500 },
+        "focusKeywords": { "type": "string", "maxLength": 500 },
+        "canonicalUrl": { "type": "string", "maxLength": 1000 },
+        "ogImage": { "type": "string", "maxLength": 2000 },
+        "noIndex": { "type": "boolean" },
+        "bestPick": { "type": "boolean" },
+        "featured": { "type": "boolean" },
+        "pinned": { "type": "boolean" },
+        "authorBio": { "type": "string", "maxLength": 600 },
+        "authorAvatar": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "slug", "shortDescription", "content", "authorId", "authorName", "categorySlug", "status", "createdAt", "updatedAt"]
+    },
+    "MediaItem": {
+      "title": "MediaItem",
+      "description": "Uploaded or curated image asset in the Media Library.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "filename": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "url": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "altText": { "type": "string", "maxLength": 300 },
+        "mimeType": { "type": "string", "maxLength": 80, "description": "Image MIME type (JPEG, JPG, PNG, WebP, GIF, SVG, AVIF, BMP, ICO, TIFF, APNG, HEIC, HEIF, JXL)." },
+        "sizeBytes": { "type": "number" },
+        "uploadedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "filename", "url", "altText", "mimeType", "sizeBytes", "uploadedBy", "createdAt"]
+    },
+    "AffiliateLink": {
+      "title": "AffiliateLink",
+      "description": "Managed Amazon affiliate link with outbound click counter.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "destinationUrl": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "productId": { "type": "string", "maxLength": 128 },
+        "productName": { "type": "string", "maxLength": 180 },
+        "clicks": { "type": "number" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "label", "destinationUrl", "clicks", "active", "createdAt", "updatedAt"]
+    },
+    "Subscriber": {
+      "title": "Subscriber",
+      "description": "Newsletter email subscriber with consent record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "status": { "type": "string", "enum": ["subscribed", "unsubscribed"] },
+        "source": { "type": "string", "maxLength": 80 },
+        "consentGiven": { "type": "boolean" },
+        "consentText": { "type": "string", "maxLength": 300 },
+        "consentTimestamp": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "email", "status", "source", "createdAt"]
+    },
+    "ContactMessage": {
+      "title": "ContactMessage",
+      "description": "Visitor contact form inquiry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "email", "subject", "message", "read", "createdAt"]
+    },
+    "SiteSetting": {
+      "title": "SiteSetting",
+      "description": "Global site, SEO, or homepage configuration document.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "data": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "data", "updatedAt"]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Audit log of CMS actions for the Admin Dashboard.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "action": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "targetType": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "targetTitle": { "type": "string", "minLength": 1, "maxLength": 220 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorId", "actorName", "action", "targetType", "targetTitle", "createdAt"]
+    },
+    "PublicAuthor": {
+      "title": "PublicAuthor",
+      "description": "Non-PII public editorial author profile displayed on blog articles and product reviews.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "bio": { "type": "string", "maxLength": 600 },
+        "avatarUrl": { "type": "string", "maxLength": 2000 },
+        "coverImageUrl": { "type": "string", "maxLength": 2000 },
+        "roleLabel": { "type": "string", "maxLength": 80 },
+        "expertise": { "type": "string", "maxLength": 160 },
+        "location": { "type": "string", "maxLength": 100 },
+        "websiteUrl": { "type": "string", "maxLength": 2000 },
+        "socialInstagram": { "type": "string", "maxLength": 2000 },
+        "socialPinterest": { "type": "string", "maxLength": 2000 },
+        "socialLinkedin": { "type": "string", "maxLength": 2000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "displayName", "updatedAt"]
+    },
+    "ArticleStat": {
+      "title": "ArticleStat",
+      "description": "Session-deduped readership views and traffic source counts per article.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "articleId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "slug": { "type": "string", "maxLength": 160 },
+        "views": { "type": "number" },
+        "sourceGoogle": { "type": "number" },
+        "sourcePinterest": { "type": "number" },
+        "sourceDirect": { "type": "number" },
+        "sourceReferral": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "articleId", "views", "sourceGoogle", "sourcePinterest", "sourceDirect", "sourceReferral", "updatedAt"]
+    },
+    "ArticleRevision": {
+      "title": "ArticleRevision",
+      "description": "Saved point-in-time snapshot of an article for revision history and restore.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "articleId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "slug": { "type": "string", "maxLength": 160 },
+        "shortDescription": { "type": "string", "maxLength": 1000 },
+        "summary": { "type": "string", "maxLength": 3000 },
+        "content": { "type": "string", "maxLength": 250000 },
+        "status": { "type": "string", "enum": ["published", "draft", "scheduled", "unpublished"] },
+        "editorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "editorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "articleId", "title", "content", "status", "editorId", "editorName", "createdAt"]
+    },
+    "ArticleTemplate": {
+      "title": "ArticleTemplate",
+      "description": "Reusable editorial article template for CMS authors and editors.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "description": { "type": "string", "maxLength": 400 },
+        "categorySlug": { "type": "string", "maxLength": 100 },
+        "summaryTemplate": { "type": "string", "maxLength": 2000 },
+        "contentTemplate": { "type": "string", "maxLength": 120000 },
+        "specs": { "type": "array" },
+        "faqs": { "type": "array" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "contentTemplate", "createdBy", "createdAt", "updatedAt"]
+    },
+    "RedirectRule": {
+      "title": "RedirectRule",
+      "description": "Permanent (301) or temporary (302) URL redirect managed in SEO settings.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fromPath": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "toPath": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "statusCode": { "type": "number" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "fromPath", "toPath", "statusCode", "active", "createdAt", "updatedAt"]
+    },
+    "ArticleComment": {
+      "title": "ArticleComment",
+      "description": "Moderated reader thought, Q&A question, threaded answer/reply, and rating feedback on a review or blog article.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "articleId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "articleSlug": { "type": "string", "maxLength": 160 },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "content": { "type": "string", "minLength": 2, "maxLength": 2000 },
+        "rating": { "type": "number", "description": "Optional reader star rating from 0 (unrated) to 5." },
+        "helpful": { "type": "boolean", "description": "Optional reader feedback indicating whether the article was helpful." },
+        "kind": { "type": "string", "enum": ["thought", "question", "answer"], "description": "Entry type for reader Q&A and community thoughts; absent on legacy docs treated as thought." },
+        "parentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "Optional parent comment ID for threaded replies and Q&A answers." },
+        "topic": { "type": "string", "maxLength": 40, "description": "Optional topic label such as Quality, Fit & Sizing, Everyday Use, or Value." },
+        "isOfficial": { "type": "boolean", "description": "True only for verified editorial team replies created by an authorized CMS member." },
+        "status": { "type": "string", "enum": ["pending", "approved", "spam"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "articleId", "articleSlug", "authorName", "content", "status", "createdAt", "updatedAt"]
+    },
+    "AffiliateClick": {
+      "title": "AffiliateClick",
+      "description": "Affiliate outbound click log with product ID and source article slug.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "productId": { "type": "string", "maxLength": 128 },
+        "productName": { "type": "string", "maxLength": 220 },
+        "articleId": { "type": "string", "maxLength": 128 },
+        "articleSlug": { "type": "string", "maxLength": 160 },
+        "affiliateLinkId": { "type": "string", "maxLength": 128 },
+        "source": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "source", "createdAt"]
+    },
+    "CategoryPoll": {
+      "title": "CategoryPoll",
+      "description": "Live aggregate vote counters for category reader polls (fixed 4 options, no PII).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-z0-9\\-]+$" },
+        "categorySlug": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-z0-9\\-]+$" },
+        "option0": { "type": "number" },
+        "option1": { "type": "number" },
+        "option2": { "type": "number" },
+        "option3": { "type": "number" },
+        "totalVotes": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "categorySlug", "option0", "option1", "option2", "option3", "totalVotes", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "CMS user accounts and roles."
+    },
+    "/roleAssignments/{emailKey}": {
+      "schema": { "$ref": "#/entities/RoleAssignment" },
+      "description": "Role invitations keyed by lowercase email."
+    },
+    "/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "Public categories and subcategories."
+    },
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Public curated products and affiliate links."
+    },
+    "/articles/{articleId}": {
+      "schema": { "$ref": "#/entities/Article" },
+      "description": "Product review articles (published public, drafts restricted to CMS team)."
+    },
+    "/media/{mediaId}": {
+      "schema": { "$ref": "#/entities/MediaItem" },
+      "description": "Media library metadata for uploaded/curated assets."
+    },
+    "/affiliateLinks/{linkId}": {
+      "schema": { "$ref": "#/entities/AffiliateLink" },
+      "description": "Managed Amazon affiliate links and outbound click counters."
+    },
+    "/subscribers/{subscriberId}": {
+      "schema": { "$ref": "#/entities/Subscriber" },
+      "description": "Newsletter email subscribers (public create, admin read/manage)."
+    },
+    "/contactMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/ContactMessage" },
+      "description": "Contact form messages (public create, admin read/manage)."
+    },
+    "/siteSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/SiteSetting" },
+      "description": "Homepage editor, global brand settings, and SEO defaults."
+    },
+    "/activityLogs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "Recent CMS activity feed."
+    },
+    "/publicAuthors/{authorId}": {
+      "schema": { "$ref": "#/entities/PublicAuthor" },
+      "description": "Public editorial author bios and avatars (no PII)."
+    },
+    "/articleStats/{articleId}": {
+      "schema": { "$ref": "#/entities/ArticleStat" },
+      "description": "Readership view and traffic source counters per article."
+    },
+    "/articleRevisions/{revisionId}": {
+      "schema": { "$ref": "#/entities/ArticleRevision" },
+      "description": "Saved article revisions for editorial history and restore."
+    },
+    "/articleTemplates/{templateId}": {
+      "schema": { "$ref": "#/entities/ArticleTemplate" },
+      "description": "Reusable editorial article templates."
+    },
+    "/redirects/{redirectId}": {
+      "schema": { "$ref": "#/entities/RedirectRule" },
+      "description": "Permanent and temporary URL redirect rules."
+    },
+    "/articleComments/{commentId}": {
+      "schema": { "$ref": "#/entities/ArticleComment" },
+      "description": "Moderated reader comments on articles."
+    },
+    "/affiliateClicks/{clickId}": {
+      "schema": { "$ref": "#/entities/AffiliateClick" },
+      "description": "Detailed affiliate outbound click log for analytics reporting."
+    },
+    "/categoryPolls/{pollId}": {
+      "schema": { "$ref": "#/entities/CategoryPoll" },
+      "description": "Live aggregate vote counters for category page reader polls."
+    }
+  }
+}

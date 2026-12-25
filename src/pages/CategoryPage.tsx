@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
-import { ArrowUpRight, MessageCircleQuestion } from 'lucide-react';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { ArrowUpRight, MessageCircleQuestion, X } from 'lucide-react';
 import { useSiteData } from '../context/SiteDataContext';
 import { applySeoMeta, formatSlugLabel, getArticleUrl } from '../lib/seo';
 import { isProductReviewArticle } from '../lib/articleKind';
@@ -15,6 +15,14 @@ import { ArticleCard } from '../components/ArticleCard';
 import { NewsletterSection } from '../components/NewsletterSection';
 import { ScrollReveal } from '../components/ScrollReveal';
 import { AdSlot } from '../components/ads/AdSlot';
+import {
+  ActiveProductFilterChips,
+  ProductFilterBar,
+  buildBrandOptions,
+  buildProductLookupMap,
+  getProductForArticle,
+  matchesBrandFilter,
+} from '../components/ProductFilterBar';
 import type { AdPlacementId } from '../types/ads';
 
 const CATEGORY_PAGE_SIZE = 6;
@@ -23,17 +31,37 @@ export function CategoryPage({ mainSlug: propMainSlug }: { mainSlug?: string }) 
   const { mainSlug: paramMainSlug, subslug } = useParams<{ mainSlug?: string; subslug?: string }>();
   const mainSlug = propMainSlug || paramMainSlug || 'beauty';
   const { categories, products, articles, globalSettings } = useSiteData();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [visibleCount, setVisibleCount] = useState(CATEGORY_PAGE_SIZE);
   const [feedType, setFeedType] = useState<'all' | 'reviews' | 'journal'>('all');
   const [qaOpen, setQaOpen] = useState(false);
   const [categoryComments, setCategoryComments] = useState<ArticleComment[]>([]);
   const [loadingQaComments, setLoadingQaComments] = useState(false);
 
+  const selectedBrand = searchParams.get('brand') || 'all';
+  const productFiltersActive = selectedBrand !== 'all';
+
+  const updateBrandFilter = (nextBrand: string) => {
+    const next = new URLSearchParams(searchParams);
+    if (nextBrand && nextBrand !== 'all') next.set('brand', nextBrand);
+    else next.delete('brand');
+    setSearchParams(next, { replace: true });
+    setVisibleCount(CATEGORY_PAGE_SIZE);
+  };
+
+  const handleResetProductFilters = () => {
+    updateBrandFilter('all');
+  };
+
   useEffect(() => {
     setVisibleCount(CATEGORY_PAGE_SIZE);
     setFeedType('all');
     setQaOpen(false);
   }, [mainSlug, subslug]);
+
+  useEffect(() => {
+    setVisibleCount(CATEGORY_PAGE_SIZE);
+  }, [selectedBrand]);
 
   const mainCategory = categories.find((c) => c.slug === mainSlug && !c.parentSlug);
   const subcategories = categories
@@ -54,10 +82,14 @@ export function CategoryPage({ mainSlug: propMainSlug }: { mainSlug?: string }) 
     mainCategory?.bannerAlt ||
     `${pageTitle} curated product reviews and editorial guide`;
 
-  const filteredProducts = products.filter(
-    (p) =>
-      p.categorySlug === mainSlug &&
-      (!subslug || p.subcategorySlug === subslug)
+  const categoryProducts = useMemo(
+    () =>
+      products.filter(
+        (p) =>
+          p.categorySlug === mainSlug &&
+          (!subslug || p.subcategorySlug === subslug)
+      ),
+    [products, mainSlug, subslug]
   );
 
   const categoryArticles = useMemo(
@@ -73,6 +105,29 @@ export function CategoryPage({ mainSlug: propMainSlug }: { mainSlug?: string }) 
           return (b.publishedAt || '').localeCompare(a.publishedAt || '');
         }),
     [articles, mainSlug, subslug]
+  );
+
+  const productForArticleMap = useMemo(() => {
+    const lookup = buildProductLookupMap(products);
+    const map = new Map<string, (typeof products)[number]>();
+    categoryArticles.forEach((a) => {
+      const matched = getProductForArticle(a, lookup);
+      if (matched) map.set(a.id, matched);
+    });
+    return map;
+  }, [products, categoryArticles]);
+
+  const brandOptions = useMemo(() => {
+    const uniqueById = new Map<string, (typeof products)[number]>();
+    categoryProducts.forEach((p) => uniqueById.set(p.id, p));
+    productForArticleMap.forEach((p) => uniqueById.set(p.id, p));
+    return buildBrandOptions(Array.from(uniqueById.values()));
+  }, [categoryProducts, productForArticleMap]);
+
+  const filteredProducts = useMemo(
+    () =>
+      categoryProducts.filter((p) => matchesBrandFilter(p, selectedBrand)),
+    [categoryProducts, selectedBrand]
   );
 
   const categoryArticleIdsKey = useMemo(
@@ -130,19 +185,37 @@ export function CategoryPage({ mainSlug: propMainSlug }: { mainSlug?: string }) 
   const journalCount = categoryArticles.length - reviewCount;
   const hasMixedTypes = reviewCount > 0 && journalCount > 0;
 
+  const productMatchedArticles = useMemo(() => {
+    if (!productFiltersActive) return categoryArticles;
+    return categoryArticles.filter((a) =>
+      matchesBrandFilter(productForArticleMap.get(a.id), selectedBrand)
+    );
+  }, [
+    categoryArticles,
+    productFiltersActive,
+    productForArticleMap,
+    selectedBrand,
+  ]);
+
+  const filteredReviewCount = useMemo(
+    () => productMatchedArticles.filter((a) => isProductReviewArticle(a)).length,
+    [productMatchedArticles]
+  );
+  const filteredJournalCount = productMatchedArticles.length - filteredReviewCount;
+
   const filteredArticles = useMemo(() => {
     if (feedType === 'reviews') {
-      return categoryArticles.filter((a) => isProductReviewArticle(a));
+      return productMatchedArticles.filter((a) => isProductReviewArticle(a));
     }
     if (feedType === 'journal') {
-      return categoryArticles.filter((a) => !isProductReviewArticle(a));
+      return productMatchedArticles.filter((a) => !isProductReviewArticle(a));
     }
-    return categoryArticles;
-  }, [categoryArticles, feedType]);
+    return productMatchedArticles;
+  }, [productMatchedArticles, feedType]);
 
   const visibleArticles = filteredArticles.slice(0, visibleCount);
   const hasMoreArticles = visibleCount < filteredArticles.length;
-  const isEmptyThinPage = categoryArticles.length === 0 && filteredProducts.length === 0;
+  const isEmptyThinPage = categoryArticles.length === 0 && categoryProducts.length === 0;
 
   useEffect(() => {
     const origin = window.location.origin;
@@ -164,7 +237,7 @@ export function CategoryPage({ mainSlug: propMainSlug }: { mainSlug?: string }) 
       canonicalUrl: categoryUrl,
       ogImage: bannerImage || globalSettings.seoOgImage,
       siteName: globalSettings.brandName,
-      noIndex: isEmptyThinPage || !globalSettings.robotsAllowIndexing,
+      noIndex: isEmptyThinPage || productFiltersActive || !globalSettings.robotsAllowIndexing,
       googleSiteVerification: globalSettings.googleSiteVerification,
       structuredData: {
         '@context': 'https://schema.org',
@@ -229,6 +302,7 @@ export function CategoryPage({ mainSlug: propMainSlug }: { mainSlug?: string }) 
     mainSlug,
     pageDesc,
     pageTitle,
+    productFiltersActive,
     reviewCount,
   ]);
 
@@ -347,6 +421,19 @@ export function CategoryPage({ mainSlug: propMainSlug }: { mainSlug?: string }) 
               ))}
             </div>
           )}
+
+          {/* Brand Filter */}
+          {!isEmptyThinPage && (brandOptions.length > 0 || productFiltersActive) && (
+            <ProductFilterBar
+              selectedBrand={selectedBrand}
+              brandOptions={brandOptions}
+              onSelectBrand={updateBrandFilter}
+              ariaScope={`${pageTitle.toLowerCase()} picks`}
+              showResetWhenActive
+              onReset={handleResetProductFilters}
+              className={`${subcategories.length > 0 ? 'mt-5 pt-5' : 'mt-10 pt-6'} border-t border-[#E7DFD7]/80`}
+            />
+          )}
         </div>
       </section>
 
@@ -381,9 +468,9 @@ export function CategoryPage({ mainSlug: propMainSlug }: { mainSlug?: string }) 
               className="inline-flex items-center gap-1 p-1 rounded-full bg-[#F4ECE7] border border-[#E8DDD4] self-start sm:self-auto"
             >
               {[
-                { key: 'all' as const, label: `All (${categoryArticles.length})` },
-                { key: 'reviews' as const, label: `Reviews (${reviewCount})` },
-                { key: 'journal' as const, label: `Journal (${journalCount})` },
+                { key: 'all' as const, label: `All (${productMatchedArticles.length})` },
+                { key: 'reviews' as const, label: `Reviews (${filteredReviewCount})` },
+                { key: 'journal' as const, label: `Journal (${filteredJournalCount})` },
               ].map((tab) => (
                 <button
                   key={tab.key}
@@ -405,6 +492,25 @@ export function CategoryPage({ mainSlug: propMainSlug }: { mainSlug?: string }) 
             </div>
           )}
         </div>
+
+        {productFiltersActive && (
+          <div className="mb-8 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <ActiveProductFilterChips
+                selectedBrand={selectedBrand}
+                onClearBrand={() => updateBrandFilter('all')}
+              />
+            </div>
+            <button
+              type="button"
+              onClick={handleResetProductFilters}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-[#A56572] hover:text-[#7D4652] cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Clear filters</span>
+            </button>
+          </div>
+        )}
 
         {visibleArticles.length > 0 ? (
           <>
@@ -431,16 +537,36 @@ export function CategoryPage({ mainSlug: propMainSlug }: { mainSlug?: string }) 
           </>
         ) : (
           <div className="bg-[#F4ECE7] border border-[#E8DDD4] rounded-3xl p-10 text-center">
-            <p className="font-serif text-2xl text-[#34312F] mb-2">New reviews coming soon</p>
-            <p className="text-sm text-[#5E5751] mb-5">
-              Our editors are currently testing picks in {pageTitle}. Explore all published reviews below.
-            </p>
-            <Link
-              to="/reviews"
-              className="inline-block px-6 py-2.5 bg-[#A56572] hover:bg-[#925562] text-white text-sm font-medium rounded-full transition-colors"
-            >
-              Browse All Reviews
-            </Link>
+            {productFiltersActive ? (
+              <>
+                <p className="font-serif text-2xl text-[#34312F] mb-2">
+                  No matching stories or reviews found
+                </p>
+                <p className="text-sm text-[#5E5751] mb-5">
+                  Try clearing the brand filter to explore more {pageTitle.toLowerCase()} picks.
+                </p>
+                <button
+                  type="button"
+                  onClick={handleResetProductFilters}
+                  className="inline-block px-6 py-2.5 bg-[#A56572] hover:bg-[#925562] text-white text-sm font-medium rounded-full transition-colors cursor-pointer"
+                >
+                  Reset Filters
+                </button>
+              </>
+            ) : (
+              <>
+                <p className="font-serif text-2xl text-[#34312F] mb-2">New reviews coming soon</p>
+                <p className="text-sm text-[#5E5751] mb-5">
+                  Our editors are currently testing picks in {pageTitle}. Explore all published reviews below.
+                </p>
+                <Link
+                  to="/reviews"
+                  className="inline-block px-6 py-2.5 bg-[#A56572] hover:bg-[#925562] text-white text-sm font-medium rounded-full transition-colors"
+                >
+                  Browse All Reviews
+                </Link>
+              </>
+            )}
           </div>
         )}
       </section>
@@ -454,19 +580,45 @@ export function CategoryPage({ mainSlug: propMainSlug }: { mainSlug?: string }) 
       )}
 
       {/* Curated Products in Category */}
-      {filteredProducts.length > 0 && (
+      {categoryProducts.length > 0 && (
         <section id="category-products" className="max-w-6xl mx-auto px-5 sm:px-8 pb-10">
           <div className="border-t border-[#EAE1D6] pt-14">
             <ScrollReveal>
-              <h2 className="font-serif text-3xl font-semibold text-[#34312F] mb-8 capitalize">
-                Top {pageTitle} Picks
-              </h2>
+              <div className="flex flex-wrap items-baseline justify-between gap-3 mb-8">
+                <h2 className="font-serif text-3xl font-semibold text-[#34312F] capitalize">
+                  Top {pageTitle} Picks
+                </h2>
+                {productFiltersActive && (
+                  <span className="text-xs text-[#7B736C] tabular-nums">
+                    {filteredProducts.length} of {categoryProducts.length}{' '}
+                    {categoryProducts.length === 1 ? 'pick' : 'picks'} matching
+                  </span>
+                )}
+              </div>
             </ScrollReveal>
-            <ScrollReveal stagger className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-7">
-              {filteredProducts.map((prod) => (
-                <ProductCard key={prod.id} product={prod} />
-              ))}
-            </ScrollReveal>
+            {filteredProducts.length > 0 ? (
+              <ScrollReveal stagger className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-7">
+                {filteredProducts.map((prod) => (
+                  <ProductCard key={prod.id} product={prod} />
+                ))}
+              </ScrollReveal>
+            ) : (
+              <div className="bg-[#F4ECE7] border border-[#E8DDD4] rounded-3xl p-8 text-center">
+                <p className="font-serif text-xl text-[#34312F] mb-1.5">
+                  No matching {pageTitle.toLowerCase()} picks
+                </p>
+                <p className="text-sm text-[#5E5751] mb-4">
+                  Clear one of your active filters to see all {categoryProducts.length} curated picks.
+                </p>
+                <button
+                  type="button"
+                  onClick={handleResetProductFilters}
+                  className="px-5 py-2 bg-[#A56572] hover:bg-[#925562] text-white text-xs font-medium rounded-full transition-colors cursor-pointer"
+                >
+                  Reset Filters
+                </button>
+              </div>
+            )}
           </div>
         </section>
       )}
@@ -478,7 +630,7 @@ export function CategoryPage({ mainSlug: propMainSlug }: { mainSlug?: string }) 
         onClose={() => setQaOpen(false)}
         categoryName={pageTitle}
         articles={categoryArticles}
-        products={filteredProducts}
+        products={categoryProducts}
         comments={categoryComments}
         loadingComments={loadingQaComments}
         initialTab={qaStats.total > 0 ? 'browse' : 'ask'}

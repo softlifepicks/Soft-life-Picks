@@ -388,19 +388,17 @@ export function ReadingProgressBar({
           if (!isDraggingRef.current) setHoverInfo(null);
         }}
         onKeyDown={handleKeyDown}
-        className={`group fixed top-0 left-0 right-0 z-[45] h-4 cursor-pointer select-none touch-none focus-visible:outline-none ${
-          showHud || hoverInfo || isDragging ? 'opacity-100' : 'opacity-90 hover:opacity-100'
-        } transition-opacity duration-200`}
+        className="group fixed top-0 left-0 right-0 z-50 h-4 cursor-pointer select-none touch-none focus-visible:outline-none"
       >
         {/* Visual Track Bar */}
         <div
-          className={`relative w-full transition-all duration-200 bg-[#C9A98F]/18 ${
+          className={`relative w-full transition-all duration-200 bg-[#EAE1D6] ${
             isDragging ? 'h-[6px]' : 'h-[3px] group-hover:h-[5px]'
           }`}
         >
           <div
             ref={fillRef}
-            className="h-full w-full origin-left scale-x-0 rounded-r-full bg-gradient-to-r from-[#A56572] via-[#D4958A] to-[#EBC4B4] will-change-transform"
+            className="h-full w-full origin-left scale-x-0 rounded-r-full bg-gradient-to-r from-[#A56572] via-[#B4707C] to-[#C98E86] will-change-transform"
           />
 
           {/* Subtle Chapter Tick Markers */}
@@ -412,7 +410,7 @@ export function ReadingProgressBar({
               className={`absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full transition-all duration-150 pointer-events-none ${
                 ratio >= marker.ratio
                   ? 'w-[3px] h-[3px] bg-white/85 group-hover:w-[5px] group-hover:h-[5px]'
-                  : 'w-[3px] h-[3px] bg-[#8C715B]/55 group-hover:w-[5px] group-hover:h-[5px]'
+                  : 'w-[3px] h-[3px] bg-[#8C715B]/60 group-hover:w-[5px] group-hover:h-[5px]'
               }`}
             />
           ))}
@@ -421,7 +419,7 @@ export function ReadingProgressBar({
           <div
             ref={glintRef}
             aria-hidden="true"
-            className="absolute top-1/2 -left-1.5 w-3 h-[5px] rounded-full bg-[#F5D6C8] shadow-[0_0_8px_2px_rgba(229,182,163,0.75)] opacity-0 pointer-events-none will-change-transform"
+            className="absolute top-1/2 -left-1.5 w-3 h-[5px] rounded-full bg-[#EBC4B4] shadow-[0_0_8px_2px_rgba(165,101,114,0.45)] opacity-0 pointer-events-none will-change-transform"
           />
         </div>
 
@@ -459,10 +457,10 @@ export function ReadingProgressBar({
         )}
       </div>
 
-      {/* Desktop Calm Floating Reading Progress Pill (hidden on mobile to preserve viewport) */}
+      {/* Desktop Calm Floating Reading Progress Pill (docked below sticky header) */}
       <div
         ref={hudRef}
-        className={`hidden sm:flex fixed top-3 right-4 z-[44] items-center transition-all duration-250 ${
+        className={`hidden sm:flex fixed top-[72px] right-4 z-[44] items-center transition-all duration-250 ${
           showHud || menuOpen
             ? 'opacity-100 translate-y-0 pointer-events-auto'
             : 'opacity-0 -translate-y-2 pointer-events-none'

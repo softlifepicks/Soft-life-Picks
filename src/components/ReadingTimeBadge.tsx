@@ -161,7 +161,7 @@ export function ReadingTimeBadge({
         <div
           role="dialog"
           aria-label="Estimated reading time and pace"
-          className="absolute left-0 top-full mt-2 z-30 w-68 rounded-2xl bg-[#FFFDFA] border border-[#E2D6CB] shadow-lg p-3.5 space-y-3 text-left normal-case tracking-normal dropdown-panel-transition"
+          className="absolute left-0 top-full mt-2 z-30 w-68 max-w-[calc(100vw-2.5rem)] rounded-2xl bg-[#FFFDFA] border border-[#E2D6CB] shadow-lg p-3.5 space-y-3 text-left normal-case tracking-normal dropdown-panel-transition"
         >
           <div className="space-y-1">
             <div className="flex items-center justify-between gap-2">

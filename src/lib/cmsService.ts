@@ -1419,6 +1419,12 @@ export async function saveProduct(product: Product, isNew: boolean): Promise<voi
       .replace(/[^a-z0-9-]+/g, '-')
       .replace(/^-+|-+$/g, '')
       .slice(0, 100) || 'beauty';
+  const normalizedAmazonUrl = normalizeOptionalUrl(product.amazonUrl);
+  const derivedLinkId =
+    (product.affiliateLinkId || '').trim().slice(0, 128) ||
+    (normalizedAmazonUrl
+      ? `aff-${product.id}`.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128)
+      : '');
   const cleanProduct: Product = {
     id: product.id,
     name: (product.name || '').trim().slice(0, 300) || 'Untitled Product',
@@ -1438,12 +1444,12 @@ export async function saveProduct(product: Product, isNew: boolean): Promise<voi
     ratingVerified: Boolean(product.ratingVerified),
     marketplace: (product.marketplace || 'Amazon US (amazon.com)').trim().slice(0, 120),
     asin: (product.asin || '').trim().slice(0, 30),
-    amazonUrl: normalizeOptionalUrl(product.amazonUrl),
+    amazonUrl: normalizedAmazonUrl,
     network: (product.network || 'Amazon').trim().slice(0, 60),
     brandStorefrontUrl: normalizeOptionalUrl(product.brandStorefrontUrl),
     pros: (product.pros || []).map((s) => String(s).trim()).filter(Boolean).slice(0, 15),
     cons: (product.cons || []).map((s) => String(s).trim()).filter(Boolean).slice(0, 15),
-    affiliateLinkId: (product.affiliateLinkId || '').trim().slice(0, 128),
+    affiliateLinkId: derivedLinkId,
     relatedArticleSlug: (product.relatedArticleSlug || '').trim().slice(0, 160),
     featured: Boolean(product.featured),
     editorsFavorite: Boolean(product.editorsFavorite),
@@ -1505,6 +1511,11 @@ export async function saveProduct(product: Product, isNew: boolean): Promise<voi
       if (removedUrls.length > 0) {
         void cleanupOrphanedMediaForUrls(removedUrls);
       }
+    }
+    if (cleanProduct.amazonUrl && cleanProduct.affiliateLinkId) {
+      await syncProductAffiliateLink(cleanProduct, 0).catch((syncErr) => {
+        console.warn('Affiliate link sync skipped:', syncErr);
+      });
     }
   } catch (error) {
     handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
@@ -1729,6 +1740,58 @@ export async function saveAffiliateLink(link: AffiliateLink, isNew: boolean): Pr
   } catch (error) {
     handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
   }
+}
+
+export async function syncProductAffiliateLink(
+  product: Product,
+  initialClicks = 0
+): Promise<string | null> {
+  const destUrl = normalizeOptionalUrl(product.amazonUrl);
+  if (!destUrl) return null;
+  const linkId =
+    (product.affiliateLinkId || '').trim().slice(0, 128) ||
+    `aff-${product.id}`.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  if (!linkId) return null;
+
+  const linkRef = doc(db, 'affiliateLinks', linkId);
+  const existingSnap = await getDoc(linkRef);
+  const cleanLabel = (product.name || '').trim().slice(0, 180) || 'Product Affiliate Link';
+  const cleanProductName = (product.name || '').trim().slice(0, 180);
+
+  if (existingSnap.exists()) {
+    await updateDoc(linkRef, {
+      label: cleanLabel,
+      destinationUrl: destUrl,
+      productId: product.id.slice(0, 128),
+      productName: cleanProductName,
+      updatedAt: serverTimestamp(),
+    });
+  } else {
+    await setDoc(linkRef, {
+      id: linkId,
+      label: cleanLabel,
+      destinationUrl: destUrl,
+      productId: product.id.slice(0, 128),
+      productName: cleanProductName,
+      clicks: Number.isFinite(initialClicks) ? Math.max(0, Math.round(initialClicks)) : 0,
+      active: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  if (product.affiliateLinkId !== linkId) {
+    const productRef = doc(db, 'products', product.id);
+    const prodSnap = await getDoc(productRef);
+    if (prodSnap.exists()) {
+      await updateDoc(productRef, {
+        affiliateLinkId: linkId,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  }
+
+  return linkId;
 }
 
 export async function deleteAffiliateLinkById(link: AffiliateLink): Promise<void> {
@@ -2445,6 +2508,7 @@ export async function submitArticleComment(payload: {
   kind?: 'thought' | 'question' | 'answer';
   parentId?: string;
   topic?: string;
+  isOfficial?: boolean;
 }): Promise<void> {
   const id = makeId('cmt');
   const data: Record<string, unknown> = {
@@ -2465,6 +2529,9 @@ export async function submitArticleComment(payload: {
   }
   if (payload.topic && payload.topic.trim()) {
     data.topic = payload.topic.trim().slice(0, 40);
+  }
+  if (payload.isOfficial === true && payload.parentId && payload.parentId.trim()) {
+    data.isOfficial = true;
   }
   if (typeof payload.rating === 'number' && Number.isFinite(payload.rating)) {
     const clamped = Math.round(Math.min(5, Math.max(0, payload.rating)));
@@ -2552,6 +2619,7 @@ export async function updateArticleCommentEntry(
     topic?: string;
     kind?: 'thought' | 'question' | 'answer';
     status?: 'approved' | 'pending' | 'spam';
+    isOfficial?: boolean;
   }
 ): Promise<void> {
   const updateData: Record<string, unknown> = {
@@ -2568,6 +2636,9 @@ export async function updateArticleCommentEntry(
   }
   if (patch.status && ['approved', 'pending', 'spam'].includes(patch.status)) {
     updateData.status = patch.status;
+  }
+  if (typeof patch.isOfficial === 'boolean') {
+    updateData.isOfficial = patch.isOfficial;
   }
   try {
     await updateDoc(doc(db, 'articleComments', id), updateData);

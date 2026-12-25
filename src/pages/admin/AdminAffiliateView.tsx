@@ -1,13 +1,26 @@
-import React, { useMemo, useState } from 'react';
-import { ExternalLink, Plus, Search, Trash2 } from 'lucide-react';
-import { deleteAffiliateLinkById, makeId, saveAffiliateLink } from '../../lib/cmsService';
-import type { AffiliateLink, Product } from '../../types/cms';
+import React, { useEffect, useMemo, useState } from 'react';
+import { BarChart3, ExternalLink, Link2, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { fetchAllAdAdminData } from '../../lib/adService';
+import {
+  deleteAffiliateLinkById,
+  fetchAffiliateClicks,
+  makeId,
+  saveAffiliateLink,
+  syncProductAffiliateLink,
+} from '../../lib/cmsService';
+import { resolveAffiliateNetwork } from '../../lib/monetizationMetrics';
+import type { AdCampaign, AdPlacementStat, AdStat } from '../../types/ads';
+import type { AffiliateClick, AffiliateLink, Article, ArticleStat, Product } from '../../types/cms';
 import { ConfirmDialog } from '../../components/admin/ConfirmDialog';
+import { MonetizationBreakdownPanel } from '../../components/admin/MonetizationBreakdownPanel';
 
 interface AdminAffiliateViewProps {
   links: AffiliateLink[];
   products: Product[];
+  articles?: Article[];
+  articleStats?: ArticleStat[];
   onRefresh: () => Promise<void>;
+  onNavigateAds?: () => void;
 }
 
 const emptyLink = (): AffiliateLink => ({
@@ -20,26 +33,197 @@ const emptyLink = (): AffiliateLink => ({
   active: true,
 });
 
-export function AdminAffiliateView({ links, products, onRefresh }: AdminAffiliateViewProps) {
+function normalizeCompareUrl(url: string): string {
+  return (url || '').trim().toLowerCase().replace(/\/+$/, '');
+}
+
+export function AdminAffiliateView({
+  links,
+  products,
+  articles = [],
+  articleStats = [],
+  onRefresh,
+  onNavigateAds,
+}: AdminAffiliateViewProps) {
+  const [viewMode, setViewMode] = useState<'breakdown' | 'links'>('breakdown');
   const [search, setSearch] = useState('');
+  const [sourceFilter, setSourceFilter] = useState<'all' | 'tracked' | 'products'>('all');
+  const [clicks, setClicks] = useState<AffiliateClick[]>([]);
+  const [clicksLoading, setClicksLoading] = useState(true);
+  const [adCampaigns, setAdCampaigns] = useState<AdCampaign[]>([]);
+  const [adStats, setAdStats] = useState<AdStat[]>([]);
+  const [adPlacementStats, setAdPlacementStats] = useState<AdPlacementStat[]>([]);
+  const [adDataUnavailable, setAdDataUnavailable] = useState(false);
   const [editing, setEditing] = useState<AffiliateLink | null>(null);
   const [isNew, setIsNew] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [syncingProductId, setSyncingProductId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<AffiliateLink | null>(null);
   const [deleting, setDeleting] = useState(false);
 
-  const filtered = useMemo(() => {
+  useEffect(() => {
+    let active = true;
+    setClicksLoading(true);
+    fetchAffiliateClicks()
+      .then((rows) => {
+        if (active) setClicks(rows);
+      })
+      .catch(() => {
+        // Non-fatal; tracked link clicks still display
+      })
+      .finally(() => {
+        if (active) setClicksLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [links]);
+
+  useEffect(() => {
+    let active = true;
+    fetchAllAdAdminData()
+      .then((bundle) => {
+        if (!active) return;
+        setAdCampaigns(bundle.campaigns);
+        setAdStats(bundle.stats);
+        setAdPlacementStats(bundle.placementStats);
+        setAdDataUnavailable(false);
+      })
+      .catch(() => {
+        if (active) setAdDataUnavailable(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const clicksByProductId = useMemo(() => {
+    const map = new Map<string, number>();
+    clicks.forEach((c) => {
+      if (c.productId) {
+        map.set(c.productId, (map.get(c.productId) || 0) + 1);
+      }
+    });
+    return map;
+  }, [clicks]);
+
+  const clicksByLinkId = useMemo(() => {
+    const map = new Map<string, number>();
+    clicks.forEach((c) => {
+      if (c.affiliateLinkId) {
+        map.set(c.affiliateLinkId, (map.get(c.affiliateLinkId) || 0) + 1);
+      }
+    });
+    return map;
+  }, [clicks]);
+
+  const unsyncedProducts = useMemo(() => {
+    const linkedProductIds = new Set(links.map((l) => l.productId).filter(Boolean));
+    const linkedIds = new Set(links.map((l) => l.id).filter(Boolean));
+    const linkedUrls = new Set(links.map((l) => normalizeCompareUrl(l.destinationUrl)).filter(Boolean));
+
+    return products.filter((p) => {
+      const dest = (p.amazonUrl || '').trim();
+      if (!dest) return false;
+      if (linkedProductIds.has(p.id)) return false;
+      if (p.affiliateLinkId && linkedIds.has(p.affiliateLinkId)) return false;
+      if (linkedUrls.has(normalizeCompareUrl(dest))) return false;
+      return true;
+    });
+  }, [links, products]);
+
+  const productById = useMemo(() => {
+    const map = new Map<string, Product>();
+    products.forEach((p) => map.set(p.id, p));
+    return map;
+  }, [products]);
+
+  const rows = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return links;
-    return links.filter(
-      (l) =>
-        l.label.toLowerCase().includes(q) ||
-        l.destinationUrl.toLowerCase().includes(q) ||
-        (l.productName || '').toLowerCase().includes(q)
-    );
-  }, [links, search]);
+    const trackedRows = links.map((link) => {
+      const linkedProduct = link.productId ? productById.get(link.productId) : undefined;
+      return {
+        key: `link:${link.id}`,
+        source: 'tracked' as const,
+        label: link.label,
+        destinationUrl: link.destinationUrl,
+        productName: link.productName || '',
+        network: resolveAffiliateNetwork(
+          link.destinationUrl,
+          linkedProduct?.network || linkedProduct?.marketplace
+        ),
+        clicks: Math.max(link.clicks || 0, clicksByLinkId.get(link.id) || 0),
+        active: link.active,
+        link,
+        product: linkedProduct,
+      };
+    });
+
+    const productRows = unsyncedProducts.map((product) => ({
+      key: `prod:${product.id}`,
+      source: 'product' as const,
+      label: product.name,
+      destinationUrl: product.amazonUrl,
+      productName: product.name,
+      network: resolveAffiliateNetwork(product.amazonUrl, product.network || product.marketplace),
+      clicks: clicksByProductId.get(product.id) || 0,
+      active: true,
+      link: undefined as AffiliateLink | undefined,
+      product,
+    }));
+
+    return [...trackedRows, ...productRows].filter((row) => {
+      if (sourceFilter === 'tracked' && row.source !== 'tracked') return false;
+      if (sourceFilter === 'products' && row.source !== 'product') return false;
+      if (!q) return true;
+      return (
+        row.label.toLowerCase().includes(q) ||
+        row.destinationUrl.toLowerCase().includes(q) ||
+        row.productName.toLowerCase().includes(q) ||
+        row.network.toLowerCase().includes(q)
+      );
+    });
+  }, [links, unsyncedProducts, productById, clicksByLinkId, clicksByProductId, search, sourceFilter]);
+
+  const handleSyncSingleProduct = async (product: Product) => {
+    setSyncingProductId(product.id);
+    setError(null);
+    setNotice(null);
+    try {
+      await syncProductAffiliateLink(product, clicksByProductId.get(product.id) || 0);
+      await onRefresh();
+      setNotice(`Added "${product.name}" to tracked affiliate links.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to sync product affiliate link.');
+    } finally {
+      setSyncingProductId(null);
+    }
+  };
+
+  const handleSyncAllProducts = async () => {
+    if (unsyncedProducts.length === 0) return;
+    setSyncing(true);
+    setError(null);
+    setNotice(null);
+    try {
+      for (const product of unsyncedProducts) {
+        await syncProductAffiliateLink(product, clicksByProductId.get(product.id) || 0);
+      }
+      await onRefresh();
+      setNotice(
+        `Synced ${unsyncedProducts.length} product affiliate ${
+          unsyncedProducts.length === 1 ? 'link' : 'links'
+        }.`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to sync product affiliate links.');
+    } finally {
+      setSyncing(false);
+    }
+  };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -93,29 +277,78 @@ export function AdminAffiliateView({ links, products, onRefresh }: AdminAffiliat
     }
   };
 
-  const totalClicks = links.reduce((sum, l) => sum + (l.clicks || 0), 0);
+  const totalClicks =
+    links.reduce((sum, l) => sum + Math.max(l.clicks || 0, clicksByLinkId.get(l.id) || 0), 0) +
+    unsyncedProducts.reduce((sum, p) => sum + (clicksByProductId.get(p.id) || 0), 0);
+
+  const adTotalClicks = useMemo(
+    () => adStats.reduce((sum, s) => sum + (s.clicks || 0), 0),
+    [adStats]
+  );
 
   return (
-    <div className="space-y-6 max-w-5xl">
+    <div className="space-y-6 max-w-6xl">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="font-serif text-3xl font-semibold text-[#34312F]">Affiliate Links</h1>
+          <h1 className="font-serif text-3xl font-semibold text-[#34312F]">Affiliate &amp; Monetization</h1>
           <p className="text-sm text-[#6B645E] mt-1">
-            Manage Amazon affiliate URLs, product associations, and outbound click tracking ({totalClicks} total clicks).
+            Monitor unified affiliate &amp; direct ad clicks across articles and networks ({links.length + unsyncedProducts.length} links · {(totalClicks + adTotalClicks).toLocaleString()} total outbound clicks).
           </p>
         </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {unsyncedProducts.length > 0 && (
+            <button
+              type="button"
+              disabled={syncing}
+              onClick={handleSyncAllProducts}
+              className="inline-flex items-center gap-2 px-4 py-2.5 bg-white border border-[#DFD5CA] text-[#34312F] text-sm font-medium rounded-lg hover:bg-[#FAF7F4] disabled:opacity-60 cursor-pointer"
+            >
+              <RefreshCw className={`w-4 h-4 ${syncing ? 'animate-spin' : ''}`} />
+              <span>{syncing ? 'Syncing...' : `Sync Product Links (${unsyncedProducts.length})`}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setViewMode('links');
+              setEditing(emptyLink());
+              setIsNew(true);
+              setError(null);
+              setNotice(null);
+            }}
+            className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#34312F] text-white text-sm font-medium rounded-lg hover:bg-[#4B4643] cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Add Affiliate Link</span>
+          </button>
+        </div>
+      </div>
+
+      {/* View Mode Tabs */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-[#EAE1D8] pb-3">
         <button
           type="button"
-          onClick={() => {
-            setEditing(emptyLink());
-            setIsNew(true);
-            setError(null);
-            setNotice(null);
-          }}
-          className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#34312F] text-white text-sm font-medium rounded-lg hover:bg-[#4B4643] cursor-pointer"
+          onClick={() => setViewMode('breakdown')}
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
+            viewMode === 'breakdown'
+              ? 'bg-[#34312F] text-white border-[#34312F]'
+              : 'bg-white text-[#5E5751] border-[#DFD5CA] hover:border-[#A56572]'
+          }`}
         >
-          <Plus className="w-4 h-4" />
-          <span>Add Affiliate Link</span>
+          <BarChart3 className="w-3.5 h-3.5" />
+          <span>Click Breakdown (Article &amp; Network)</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setViewMode('links')}
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
+            viewMode === 'links'
+              ? 'bg-[#34312F] text-white border-[#34312F]'
+              : 'bg-white text-[#5E5751] border-[#DFD5CA] hover:border-[#A56572]'
+          }`}
+        >
+          <Link2 className="w-3.5 h-3.5" />
+          <span>Manage Links ({links.length + unsyncedProducts.length})</span>
         </button>
       </div>
 
@@ -130,7 +363,25 @@ export function AdminAffiliateView({ links, products, onRefresh }: AdminAffiliat
         </div>
       )}
 
-      {editing && (
+      {viewMode === 'breakdown' && (
+        <MonetizationBreakdownPanel
+          links={links}
+          products={products}
+          articles={articles}
+          articleStats={articleStats}
+          clicks={clicks}
+          adCampaigns={adCampaigns}
+          adStats={adStats}
+          adPlacementStats={adPlacementStats}
+          adDataUnavailable={adDataUnavailable}
+          loading={clicksLoading}
+          onNavigateAds={onNavigateAds}
+        />
+      )}
+
+      {viewMode === 'links' && (
+        <div className="space-y-6">
+          {editing && (
         <form onSubmit={handleSave} className="bg-white border border-[#EAE1D8] rounded-xl p-6 space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="font-serif text-xl font-semibold text-[#34312F]">
@@ -235,15 +486,40 @@ export function AdminAffiliateView({ links, products, onRefresh }: AdminAffiliat
         </form>
       )}
 
-      <div className="relative max-w-md">
-        <Search className="w-4 h-4 text-[#8C715B] absolute left-3.5 top-1/2 -translate-y-1/2" />
-        <input
-          type="search"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search links by label, product, or URL..."
-          className="w-full pl-10 pr-4 py-2 bg-white border border-[#DFD5CA] rounded-lg text-sm"
-        />
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="relative flex-1 max-w-md">
+          <Search className="w-4 h-4 text-[#8C715B] absolute left-3.5 top-1/2 -translate-y-1/2" />
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search links by label, product, or URL..."
+            className="w-full pl-10 pr-4 py-2 bg-white border border-[#DFD5CA] rounded-lg text-sm"
+          />
+        </div>
+
+        <div className="flex items-center gap-1.5 text-xs">
+          {(
+            [
+              { id: 'all', label: `All (${links.length + unsyncedProducts.length})` },
+              { id: 'tracked', label: `Tracked (${links.length})` },
+              { id: 'products', label: `From Products (${unsyncedProducts.length})` },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setSourceFilter(tab.id)}
+              className={`px-3 py-1.5 rounded-lg border font-medium cursor-pointer transition-colors ${
+                sourceFilter === tab.id
+                  ? 'bg-[#34312F] text-white border-[#34312F]'
+                  : 'bg-white text-[#5E5751] border-[#DFD5CA] hover:bg-[#FAF7F4]'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       <div className="bg-white border border-[#EAE1D8] rounded-xl overflow-x-auto">
@@ -258,70 +534,103 @@ export function AdminAffiliateView({ links, products, onRefresh }: AdminAffiliat
             </tr>
           </thead>
           <tbody className="divide-y divide-[#F3ECE6]">
-            {filtered.map((link) => (
-              <tr key={link.id} className="hover:bg-[#FAF7F4]/60">
+            {rows.map((row) => (
+              <tr key={row.key} className="hover:bg-[#FAF7F4]/60">
                 <td className="px-5 py-3">
-                  <p className="font-medium text-[#34312F]">{link.label}</p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="font-medium text-[#34312F]">{row.label}</p>
+                    {row.source === 'product' && (
+                      <span className="px-2 py-0.5 rounded-full bg-[#FBF2E4] border border-[#F0DDBA] text-[#8C5B1A] text-[10px] font-medium">
+                        From Product
+                      </span>
+                    )}
+                    {row.network && (
+                      <span className="px-2 py-0.5 rounded-full bg-[#FAF7F4] border border-[#EAE1D8] text-[#6B645E] text-[10px] font-medium">
+                        {row.network}
+                      </span>
+                    )}
+                  </div>
                   <a
-                    href={link.destinationUrl}
+                    href={row.destinationUrl}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1 text-xs text-[#8C715B] hover:underline truncate max-w-xs"
                   >
-                    <span className="truncate">{link.destinationUrl}</span>
+                    <span className="truncate">{row.destinationUrl}</span>
                     <ExternalLink className="w-3 h-3 shrink-0" />
                   </a>
                 </td>
-                <td className="px-4 py-3 text-xs text-[#5E5751]">{link.productName || '—'}</td>
+                <td className="px-4 py-3 text-xs text-[#5E5751]">{row.productName || '—'}</td>
                 <td className="px-4 py-3 text-right text-sm font-medium tabular-nums text-[#34312F]">
-                  {link.clicks}
+                  {row.clicks}
                 </td>
                 <td className="px-4 py-3 text-xs">
-                  <span className={link.active ? 'text-emerald-800 font-medium' : 'text-[#7B736C]'}>
-                    {link.active ? 'Active' : 'Paused'}
-                  </span>
+                  {row.source === 'tracked' ? (
+                    <span className={row.active ? 'text-emerald-800 font-medium' : 'text-[#7B736C]'}>
+                      {row.active ? 'Active' : 'Paused'}
+                    </span>
+                  ) : (
+                    <span className="text-[#8C5B1A] font-medium">Ready to track</span>
+                  )}
                 </td>
                 <td className="px-5 py-3 text-right space-x-3 whitespace-nowrap">
-                  <button
-                    type="button"
-                    onClick={() => handleQuickToggle(link)}
-                    className="text-xs font-medium text-[#8C6A50] hover:underline cursor-pointer"
-                  >
-                    {link.active ? 'Pause' : 'Activate'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditing({ ...link });
-                      setIsNew(false);
-                      setError(null);
-                      setNotice(null);
-                    }}
-                    className="text-xs font-medium text-[#34312F] hover:underline cursor-pointer"
-                  >
-                    Edit
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPendingDelete(link)}
-                    aria-label={`Delete ${link.label}`}
-                    className="text-xs text-red-700 hover:underline inline-flex items-center cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                  {row.source === 'tracked' && row.link ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => handleQuickToggle(row.link!)}
+                        className="text-xs font-medium text-[#8C6A50] hover:underline cursor-pointer"
+                      >
+                        {row.link.active ? 'Pause' : 'Activate'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditing({ ...row.link! });
+                          setIsNew(false);
+                          setError(null);
+                          setNotice(null);
+                        }}
+                        className="text-xs font-medium text-[#34312F] hover:underline cursor-pointer"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPendingDelete(row.link!)}
+                        aria-label={`Delete ${row.label}`}
+                        className="text-xs text-red-700 hover:underline inline-flex items-center cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </>
+                  ) : row.product ? (
+                    <button
+                      type="button"
+                      disabled={syncingProductId === row.product.id}
+                      onClick={() => handleSyncSingleProduct(row.product!)}
+                      className="text-xs font-medium text-[#A56572] hover:underline disabled:opacity-50 cursor-pointer"
+                    >
+                      {syncingProductId === row.product.id ? 'Tracking...' : 'Track Link'}
+                    </button>
+                  ) : null}
                 </td>
               </tr>
             ))}
-            {filtered.length === 0 && (
+            {rows.length === 0 && (
               <tr>
                 <td colSpan={5} className="px-5 py-10 text-center text-sm text-[#7B736C]">
-                  No affiliate links match your search.
+                  {search.trim()
+                    ? 'No affiliate links match your search.'
+                    : 'No affiliate links yet. Add a link here or add an affiliate URL on a product.'}
                 </td>
               </tr>
             )}
           </tbody>
         </table>
       </div>
+        </div>
+      )}
 
       <ConfirmDialog
         open={Boolean(pendingDelete)}

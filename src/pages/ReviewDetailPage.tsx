@@ -57,6 +57,10 @@ import { EditorialImage } from '../components/EditorialImage';
 import { AffiliateButton } from '../components/AffiliateButton';
 import { AuthorProfileCard } from '../components/AuthorProfileCard';
 import { YouMayAlsoLikeSection } from '../components/YouMayAlsoLikeSection';
+import {
+  RelatedBlogGuidesSection,
+  selectRelatedBlogGuides,
+} from '../components/RelatedBlogGuidesSection';
 import { ProductCard } from '../components/ProductCard';
 import { NewsletterSection } from '../components/NewsletterSection';
 import { ArticleCommentsSection, type QaSummarySnapshot } from '../components/ArticleCommentsSection';
@@ -350,6 +354,18 @@ export function ReviewDetailPage() {
       })
       .slice(0, 3);
   }, [article, products, linkedProduct]);
+
+  // Curated editorial blog guides paired with product review pages
+  const relatedBlogGuides = useMemo(() => {
+    if (!article || !isProductReviewArticle(article)) {
+      return { guides: [] as Article[], hasDirectCategoryMatch: false };
+    }
+    return selectRelatedBlogGuides(article, articles, {
+      productName: linkedProduct?.name,
+      brandName: linkedProduct?.brand,
+      maxItems: 3,
+    });
+  }, [article, articles, linkedProduct?.name, linkedProduct?.brand]);
 
   useEffect(() => {
     if (!article) return;
@@ -1404,6 +1420,7 @@ export function ReviewDetailPage() {
                 bioOverride={article.authorBio}
                 avatarOverride={article.authorAvatar}
                 nameOverride={article.authorName}
+                excludeArticleId={article.id}
               />
             )}
 
@@ -1484,6 +1501,8 @@ export function ReviewDetailPage() {
               articleId={article.id}
               articleSlug={article.slug}
               articleTitle={article.title}
+              articleAuthorId={article.authorId}
+              articleAuthorName={directoryAuthor?.displayName || article.authorName}
               isReview={isProductReviewArticle(article)}
               onSummaryChange={handleQaSummaryChange}
             />
@@ -1714,6 +1733,16 @@ export function ReviewDetailPage() {
         </section>
       )}
 
+      {/* Related Blog Guides (Reviews only) */}
+      {isReview && relatedBlogGuides.guides.length > 0 && (
+        <RelatedBlogGuidesSection
+          currentArticle={article}
+          guides={relatedBlogGuides.guides}
+          hasDirectCategoryMatch={relatedBlogGuides.hasDirectCategoryMatch}
+          categoryName={categoryName}
+        />
+      )}
+
       {/* You May Also Like Recommended Articles */}
       <YouMayAlsoLikeSection
         currentArticle={article}
@@ -1724,6 +1753,7 @@ export function ReviewDetailPage() {
           prevArticle?.slug || '',
           nextArticle?.id || '',
           nextArticle?.slug || '',
+          ...relatedBlogGuides.guides.flatMap((g) => [g.id, g.slug]),
         ]}
       />
 

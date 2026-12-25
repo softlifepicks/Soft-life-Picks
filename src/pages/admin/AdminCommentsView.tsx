@@ -23,6 +23,7 @@ import {
 import {
   bulkModerateArticleComments,
   deleteArticleCommentById,
+  fetchAdminArticles,
   fetchAllArticleComments,
   moderateArticleComment,
   submitOfficialArticleReply,
@@ -115,23 +116,36 @@ export function AdminCommentsView({
   const [editContent, setEditContent] = useState('');
   const [editTopic, setEditTopic] = useState('');
   const [editKind, setEditKind] = useState<ArticleCommentKind>('thought');
+  const [editIsOfficial, setEditIsOfficial] = useState(false);
   const [editSaving, setEditSaving] = useState(false);
+
+  const [articleAuthorById, setArticleAuthorById] = useState<Map<string, string>>(new Map());
 
   const loadComments = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const list = await fetchAllArticleComments();
+      const [list, articles] = await Promise.all([
+        fetchAllArticleComments(),
+        cmsUser ? fetchAdminArticles(cmsUser.role, cmsUser.uid).catch(() => []) : Promise.resolve([]),
+      ]);
       const sorted = [...list].sort(
         (a, b) => getTimestampMillis(b.createdAt) - getTimestampMillis(a.createdAt)
       );
       setComments(sorted);
+      const authorMap = new Map<string, string>();
+      articles.forEach((a) => {
+        if (a.id && a.authorName?.trim()) {
+          authorMap.set(a.id, a.authorName.trim());
+        }
+      });
+      setArticleAuthorById(authorMap);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load comments.');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [cmsUser]);
 
   useEffect(() => {
     loadComments();
@@ -209,6 +223,7 @@ export function AdminCommentsView({
     setEditContent(comment.content);
     setEditTopic(comment.topic || '');
     setEditKind(getCommentKind(comment));
+    setEditIsOfficial(Boolean(comment.isOfficial));
     setReplyTargetId(null);
   };
 
@@ -223,10 +238,12 @@ export function AdminCommentsView({
     setNotice(null);
     try {
       const nextKind: ArticleCommentKind = comment.parentId ? 'answer' : editKind;
+      const nextIsOfficial = comment.parentId ? editIsOfficial : false;
       await updateArticleCommentEntry(comment.id, {
         content: cleanBody,
         topic: editTopic.trim(),
         kind: nextKind,
+        ...(comment.parentId ? { isOfficial: nextIsOfficial } : {}),
       });
       setComments((prev) =>
         prev.map((c) =>
@@ -236,6 +253,7 @@ export function AdminCommentsView({
                 content: cleanBody,
                 topic: editTopic.trim() || undefined,
                 kind: nextKind,
+                ...(comment.parentId ? { isOfficial: nextIsOfficial } : {}),
               }
             : c
         )
@@ -256,18 +274,20 @@ export function AdminCommentsView({
     setError(null);
     setNotice(null);
     try {
+      const authorNameForPost =
+        articleAuthorById.get(parent.articleId) || cmsUser?.displayName || 'Editorial Team';
       const posted = await submitOfficialArticleReply({
         articleId: parent.articleId,
         articleSlug: parent.articleSlug,
         parentId: parent.id,
-        authorName: cmsUser?.displayName || 'Editorial Team',
+        authorName: authorNameForPost,
         content: body,
         ...(parent.topic ? { topic: parent.topic } : {}),
       });
       setComments((prev) => [posted, ...prev]);
       setReplyContent('');
       setReplyTargetId(null);
-      setNotice(`Published Editorial Team reply to "${parent.authorName}".`);
+      setNotice(`Published Editorial Team reply as ${authorNameForPost} to "${parent.authorName}".`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to publish official reply.');
     } finally {
@@ -760,13 +780,21 @@ export function AdminCommentsView({
 
                     <div className="space-y-1.5 min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2 text-xs">
-                        <span className="font-semibold text-[#34312F]">{comment.authorName}</span>
-                        {comment.isOfficial && (
+                        <span className="font-semibold text-[#34312F]">
+                          {comment.isOfficial
+                            ? articleAuthorById.get(comment.articleId) || comment.authorName
+                            : comment.authorName}
+                        </span>
+                        {comment.isOfficial ? (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#F4E8E5] text-[#7D4652] text-[10px] font-medium">
                             <BadgeCheck className="w-3 h-3 text-[#A56572]" />
                             <span>Editorial Team</span>
                           </span>
-                        )}
+                        ) : kind === 'answer' ? (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#F2ECE6] border border-[#E2D8CE] text-[#6B645E] text-[10px] font-medium">
+                            Public
+                          </span>
+                        ) : null}
                         <span
                           className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider ${
                             kind === 'question'
@@ -851,7 +879,7 @@ export function AdminCommentsView({
                       {isEditing ? (
                         <div className="space-y-2.5 pt-1">
                           <div className="flex flex-wrap items-center gap-2">
-                            {!comment.parentId && (
+                            {!comment.parentId ? (
                               <select
                                 value={editKind}
                                 onChange={(e) => setEditKind(e.target.value as ArticleCommentKind)}
@@ -860,6 +888,16 @@ export function AdminCommentsView({
                               >
                                 <option value="question">Question</option>
                                 <option value="thought">Thought</option>
+                              </select>
+                            ) : (
+                              <select
+                                value={editIsOfficial ? 'editorial' : 'public'}
+                                onChange={(e) => setEditIsOfficial(e.target.value === 'editorial')}
+                                aria-label="Reply badge"
+                                className="px-2.5 py-1.5 bg-[#FFFDFC] border border-[#DFD5CA] rounded-lg text-xs text-[#34312F]"
+                              >
+                                <option value="public">Public</option>
+                                <option value="editorial">Editorial Team</option>
                               </select>
                             )}
                             <input
@@ -977,7 +1015,7 @@ export function AdminCommentsView({
                       maxLength={1500}
                       value={replyContent}
                       onChange={(e) => setReplyContent(e.target.value)}
-                      placeholder={`Write an official Editorial Team ${kind === 'question' ? 'answer' : 'reply'} to ${comment.authorName}...`}
+                      placeholder={`Write an official Editorial Team ${kind === 'question' ? 'answer' : 'reply'} as ${articleAuthorById.get(comment.articleId) || cmsUser?.displayName || 'Editorial Team'} to ${comment.authorName}...`}
                       className="w-full px-3.5 py-2.5 bg-[#FFFDFC] border border-[#DFD5CA] rounded-xl text-xs text-[#34312F] focus:outline-none focus:border-[#A56572]"
                     />
                     <div className="flex items-center justify-end gap-2">

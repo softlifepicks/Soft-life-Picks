@@ -22,6 +22,14 @@ import { buildPublicAuthorsDirectory } from '../lib/authors';
 import { NewsletterSection } from '../components/NewsletterSection';
 import { ScrollReveal } from '../components/ScrollReveal';
 import { AdSlot } from '../components/ads/AdSlot';
+import {
+  ActiveProductFilterChips,
+  ProductFilterBar,
+  buildBrandOptions,
+  buildProductLookupMap,
+  getProductForArticle,
+  matchesBrandFilter,
+} from '../components/ProductFilterBar';
 
 const PAGE_SIZE = 6;
 type SortOption = 'newest' | 'trending' | 'reading-asc' | 'reading-desc' | 'featured';
@@ -35,6 +43,7 @@ export function ReviewsPage() {
   const initialSubcategory = searchParams.get('subcategory') || 'all';
   const initialTag = searchParams.get('tag') || '';
   const initialAuthor = searchParams.get('author') || 'all';
+  const initialBrand = searchParams.get('brand') || 'all';
   const paramSort = searchParams.get('sort');
   const initialSort: SortOption =
     paramSort === 'trending' ||
@@ -48,6 +57,7 @@ export function ReviewsPage() {
   const [selectedSubcategory, setSelectedSubcategory] = useState<string>(initialSubcategory);
   const [selectedTag, setSelectedTag] = useState<string>(initialTag);
   const [selectedAuthor, setSelectedAuthor] = useState<string>(initialAuthor);
+  const [selectedBrand, setSelectedBrand] = useState<string>(initialBrand);
   const [query, setQuery] = useState('');
   const [sortBy, setSortBy] = useState<SortOption>(initialSort);
   const [page, setPage] = useState(1);
@@ -57,11 +67,13 @@ export function ReviewsPage() {
     const paramSub = searchParams.get('subcategory') || 'all';
     const paramTag = searchParams.get('tag') || '';
     const paramAuthor = searchParams.get('author') || 'all';
+    const paramBrand = searchParams.get('brand') || 'all';
     const nextSort = searchParams.get('sort');
     setSelectedCategory(paramCat);
     setSelectedSubcategory(paramSub);
     setSelectedTag(paramTag);
     setSelectedAuthor(paramAuthor);
+    setSelectedBrand(paramBrand);
     setSortBy(
       nextSort === 'trending' ||
         nextSort === 'reading-asc' ||
@@ -77,13 +89,15 @@ export function ReviewsPage() {
     nextSubcategory: string,
     nextSort: SortOption = sortBy,
     nextTag: string = selectedTag,
-    nextAuthor: string = selectedAuthor
+    nextAuthor: string = selectedAuthor,
+    nextBrand: string = selectedBrand
   ) => {
     const next = new URLSearchParams();
     if (nextCategory !== 'all') next.set('category', nextCategory);
     if (nextSubcategory !== 'all') next.set('subcategory', nextSubcategory);
     if (nextTag) next.set('tag', nextTag);
     if (nextAuthor && nextAuthor !== 'all') next.set('author', nextAuthor);
+    if (nextBrand && nextBrand !== 'all') next.set('brand', nextBrand);
     if (nextSort !== 'newest') next.set('sort', nextSort);
     setSearchParams(next, { replace: true });
   };
@@ -111,7 +125,12 @@ export function ReviewsPage() {
 
   useEffect(() => {
     const origin = window.location.origin;
-    const isThinFiltered = Boolean(selectedTag || selectedAuthor !== 'all' || query.trim());
+    const isThinFiltered = Boolean(
+      selectedTag ||
+        selectedAuthor !== 'all' ||
+        selectedBrand !== 'all' ||
+        query.trim()
+    );
     const topReviews = articles.filter((a) => isProductReviewArticle(a)).slice(0, 12);
     applySeoMeta({
       title: selectedTag
@@ -157,7 +176,14 @@ export function ReviewsPage() {
         ],
       },
     });
-  }, [articles, globalSettings, selectedTag, selectedAuthor, query]);
+  }, [
+    articles,
+    globalSettings,
+    selectedTag,
+    selectedAuthor,
+    selectedBrand,
+    query,
+  ]);
 
   // Strictly show product review articles on the Reviews feed
   const reviewArticles = useMemo(
@@ -203,8 +229,24 @@ export function ReviewsPage() {
     );
   }, [reviewAuthors, selectedAuthor]);
 
+  const productForArticleMap = useMemo(() => {
+    const lookup = buildProductLookupMap(products);
+    const map = new Map<string, (typeof products)[number]>();
+    reviewArticles.forEach((a) => {
+      const matched = getProductForArticle(a, lookup);
+      if (matched) map.set(a.id, matched);
+    });
+    return map;
+  }, [products, reviewArticles]);
+
+  const brandOptions = useMemo(
+    () => buildBrandOptions(reviewArticles.map((a) => productForArticleMap.get(a.id))),
+    [reviewArticles, productForArticleMap]
+  );
+
   const searchMatchedArticles = useMemo(() => {
     const q = query.trim().toLowerCase();
+
     return reviewArticles.filter((a) => {
       if (
         selectedAuthor !== 'all' &&
@@ -212,17 +254,32 @@ export function ReviewsPage() {
       ) {
         return false;
       }
+
+      const prod = productForArticleMap.get(a.id);
+
+      if (!matchesBrandFilter(prod, selectedBrand)) {
+        return false;
+      }
+
       if (!q) return true;
       return (
         a.title.toLowerCase().includes(q) ||
         a.shortDescription.toLowerCase().includes(q) ||
         (a.summary || '').toLowerCase().includes(q) ||
         (a.productName || '').toLowerCase().includes(q) ||
+        (prod?.brand || '').toLowerCase().includes(q) ||
         (a.subcategorySlug || '').toLowerCase().includes(q) ||
         (a.tags || []).some((t) => t.toLowerCase().includes(q))
       );
     });
-  }, [reviewArticles, selectedAuthor, publicAuthors, query]);
+  }, [
+    reviewArticles,
+    selectedAuthor,
+    selectedBrand,
+    publicAuthors,
+    productForArticleMap,
+    query,
+  ]);
 
   const categoryCounts = useMemo(() => {
     const map = new Map<string, number>();
@@ -345,21 +402,36 @@ export function ReviewsPage() {
     updateUrlFilters(selectedCategory, selectedSubcategory, nextSort);
   };
 
+  const handleSelectBrand = (nextBrand: string) => {
+    setSelectedBrand(nextBrand);
+    setPage(1);
+    updateUrlFilters(
+      selectedCategory,
+      selectedSubcategory,
+      sortBy,
+      selectedTag,
+      selectedAuthor,
+      nextBrand
+    );
+  };
+
   const handleResetFilters = () => {
     setSelectedCategory('all');
     setSelectedSubcategory('all');
     setSelectedTag('');
     setSelectedAuthor('all');
+    setSelectedBrand('all');
     setQuery('');
     setSortBy('newest');
     setPage(1);
-    updateUrlFilters('all', 'all', 'newest', '', 'all');
+    updateUrlFilters('all', 'all', 'newest', '', 'all', 'all');
   };
 
   const hasActiveFilters =
     selectedCategory !== 'all' ||
     selectedSubcategory !== 'all' ||
     selectedAuthor !== 'all' ||
+    selectedBrand !== 'all' ||
     Boolean(selectedTag) ||
     query.trim().length > 0;
 
@@ -447,6 +519,15 @@ export function ReviewsPage() {
             </div>
           </div>
 
+          {/* Brand Filter */}
+          <ProductFilterBar
+            selectedBrand={selectedBrand}
+            brandOptions={brandOptions}
+            onSelectBrand={handleSelectBrand}
+            ariaScope="reviews"
+            className="mt-4 pt-4 border-t border-[#E8DDD4]/80"
+          />
+
           {reviewAuthors.length > 0 && (
             <div className="mt-6 pt-5 border-t border-[#E8DDD4]">
               <AuthorBadgeFilters
@@ -483,6 +564,10 @@ export function ReviewsPage() {
                 <X className="w-3 h-3" aria-hidden="true" />
               </button>
             )}
+            <ActiveProductFilterChips
+              selectedBrand={selectedBrand}
+              onClearBrand={() => handleSelectBrand('all')}
+            />
           </div>
           {hasActiveFilters && (
             <button
@@ -519,7 +604,7 @@ export function ReviewsPage() {
         {paginated.length > 0 ? (
           <>
             <div
-              key={`${selectedCategory}-${selectedSubcategory}-${selectedAuthor}-${sortBy}-${page}`}
+              key={`${selectedCategory}-${selectedSubcategory}-${selectedAuthor}-${selectedBrand}-${sortBy}-${page}`}
               className="panel-transition grid grid-cols-1 md:grid-cols-3 gap-7"
             >
               {paginated.map((article) => (

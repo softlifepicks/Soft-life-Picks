@@ -622,10 +622,10 @@ service cloud.firestore {
         && ((!('createdAt' in existing()) || !(existing().createdAt is timestamp)) ? incoming().createdAt == request.time : incoming().createdAt == existing().createdAt)
         && incoming().updatedAt == request.time
         && (
-          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'slug', 'description', 'bannerImage', 'bannerAlt', 'parentSlug', 'seoTitle', 'seoDescription', 'sortOrder', 'updatedAt'])
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'slug', 'description', 'bannerImage', 'bannerAlt', 'parentSlug', 'categoryType', 'seoTitle', 'seoDescription', 'sortOrder', 'updatedAt'])
           || (
-            incoming().diff(existing()).addedKeys().hasOnly(['id', 'createdAt', 'name', 'slug', 'description', 'bannerImage', 'bannerAlt', 'parentSlug', 'seoTitle', 'seoDescription', 'sortOrder', 'updatedAt'])
-            && incoming().diff(existing()).changedKeys().hasOnly(['id', 'name', 'slug', 'description', 'bannerImage', 'bannerAlt', 'parentSlug', 'seoTitle', 'seoDescription', 'sortOrder', 'createdAt', 'updatedAt'])
+            incoming().diff(existing()).addedKeys().hasOnly(['id', 'createdAt', 'name', 'slug', 'description', 'bannerImage', 'bannerAlt', 'parentSlug', 'categoryType', 'seoTitle', 'seoDescription', 'sortOrder', 'updatedAt'])
+            && incoming().diff(existing()).changedKeys().hasOnly(['id', 'name', 'slug', 'description', 'bannerImage', 'bannerAlt', 'parentSlug', 'categoryType', 'seoTitle', 'seoDescription', 'sortOrder', 'createdAt', 'updatedAt'])
           )
         );
       allow delete: if isValidId(categoryId) && (isSuperAdmin() || isEditor());
@@ -956,7 +956,27 @@ service cloud.firestore {
             )
           )
           || (
-            isTeamMember()
+            isAuthor()
+            && incoming().status == 'pending'
+            && (
+              !('parentId' in incoming())
+              || (
+                exists(/databases/$(database)/documents/articleComments/$(incoming().parentId))
+                && get(/databases/$(database)/documents/articleComments/$(incoming().parentId)).data.articleId == incoming().articleId
+              )
+            )
+            && (
+              !('isOfficial' in incoming())
+              || incoming().isOfficial == false
+              || (
+                'parentId' in incoming()
+                && exists(/databases/$(database)/documents/articles/$(incoming().articleId))
+                && get(/databases/$(database)/documents/articles/$(incoming().articleId)).data.authorId == request.auth.uid
+              )
+            )
+          )
+          || (
+            (isSuperAdmin() || isEditor())
             && incoming().status in ['approved', 'pending']
             && (
               !('parentId' in incoming())
@@ -975,8 +995,8 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().get('parentId', '') == existing().get('parentId', '')
-        && incoming().get('isOfficial', false) == existing().get('isOfficial', false)
-        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'content', 'topic', 'kind', 'updatedAt']);
+        && (!incoming().get('isOfficial', false) || 'parentId' in existing())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'content', 'topic', 'kind', 'isOfficial', 'updatedAt']);
       allow delete: if isValidId(commentId) && (isSuperAdmin() || isEditor());
     }
 

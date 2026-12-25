@@ -374,7 +374,7 @@ export async function fetchPublicAdsBundle(): Promise<{
 // =========================================================================
 const IMPRESSION_CACHE_KEY = 'slp_ad_impressions_v1';
 
-function shouldRecordImpression(
+function canRecordImpression(
   campaignId: string,
   placement: AdPlacementId,
   cooldownMinutes: number
@@ -387,12 +387,21 @@ function shouldRecordImpression(
     const key = `${campaignId}:${placement}`;
     const lastTs = map[key] || 0;
     const cooldownMs = cooldownMinutes * 60 * 1000;
-    if (Date.now() - lastTs < cooldownMs) return false;
-    map[key] = Date.now();
-    window.sessionStorage.setItem(IMPRESSION_CACHE_KEY, JSON.stringify(map));
-    return true;
+    return Date.now() - lastTs >= cooldownMs;
   } catch {
     return true;
+  }
+}
+
+function markImpressionRecorded(campaignId: string, placement: AdPlacementId): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const raw = window.sessionStorage.getItem(IMPRESSION_CACHE_KEY);
+    const map = raw ? (JSON.parse(raw) as Record<string, number>) : {};
+    map[`${campaignId}:${placement}`] = Date.now();
+    window.sessionStorage.setItem(IMPRESSION_CACHE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota errors
   }
 }
 
@@ -400,7 +409,7 @@ async function incrementCampaignStat(
   campaignId: string,
   eventType: 'impression' | 'click',
   device: Exclude<AdDeviceTargeting, 'all'>
-): Promise<void> {
+): Promise<boolean> {
   const ref = doc(db, 'adStats', campaignId);
   const field =
     eventType === 'impression'
@@ -416,29 +425,47 @@ async function incrementCampaignStat(
       : 'desktopClicks';
   const totalField = eventType === 'impression' ? 'impressions' : 'clicks';
 
+  const updatePayload = {
+    [totalField]: increment(1),
+    [field]: increment(1),
+    updatedAt: serverTimestamp(),
+  };
+
   try {
-    await updateDoc(ref, {
-      [totalField]: increment(1),
-      [field]: increment(1),
-      updatedAt: serverTimestamp(),
-    });
+    await updateDoc(ref, updatePayload);
+    return true;
   } catch (err) {
     const code = (err as { code?: string })?.code;
-    if (code === 'not-found') {
-      await setDoc(ref, {
-        id: campaignId,
-        campaignId,
-        impressions: eventType === 'impression' ? 1 : 0,
-        clicks: eventType === 'click' ? 1 : 0,
-        desktopImpressions: eventType === 'impression' && device === 'desktop' ? 1 : 0,
-        mobileImpressions: eventType === 'impression' && device === 'mobile' ? 1 : 0,
-        tabletImpressions: eventType === 'impression' && device === 'tablet' ? 1 : 0,
-        desktopClicks: eventType === 'click' && device === 'desktop' ? 1 : 0,
-        mobileClicks: eventType === 'click' && device === 'mobile' ? 1 : 0,
-        tabletClicks: eventType === 'click' && device === 'tablet' ? 1 : 0,
-        updatedAt: serverTimestamp(),
-      });
+    // When a doc does not exist on a non-public-read collection, Firestore returns
+    // permission-denied (because resource == null) or not-found (for admins).
+    if (code === 'not-found' || code === 'permission-denied') {
+      try {
+        await setDoc(ref, {
+          id: campaignId,
+          campaignId,
+          impressions: eventType === 'impression' ? 1 : 0,
+          clicks: eventType === 'click' ? 1 : 0,
+          desktopImpressions: eventType === 'impression' && device === 'desktop' ? 1 : 0,
+          mobileImpressions: eventType === 'impression' && device === 'mobile' ? 1 : 0,
+          tabletImpressions: eventType === 'impression' && device === 'tablet' ? 1 : 0,
+          desktopClicks: eventType === 'click' && device === 'desktop' ? 1 : 0,
+          mobileClicks: eventType === 'click' && device === 'mobile' ? 1 : 0,
+          tabletClicks: eventType === 'click' && device === 'tablet' ? 1 : 0,
+          updatedAt: serverTimestamp(),
+        });
+        return true;
+      } catch (createErr) {
+        try {
+          await updateDoc(ref, updatePayload);
+          return true;
+        } catch (retryErr) {
+          console.warn('[DirectAds] Unable to record campaign stat:', createErr, retryErr);
+          return false;
+        }
+      }
     }
+    console.warn('[DirectAds] Unable to update campaign stat:', err);
+    return false;
   }
 }
 
@@ -446,28 +473,44 @@ async function incrementPlacementStat(
   campaignId: string,
   placement: AdPlacementId,
   eventType: 'impression' | 'click'
-): Promise<void> {
+): Promise<boolean> {
   const statId = `${campaignId}__${placement}`.slice(0, 160);
   const ref = doc(db, 'adPlacementStats', statId);
   const totalField = eventType === 'impression' ? 'impressions' : 'clicks';
 
+  const updatePayload = {
+    [totalField]: increment(1),
+    updatedAt: serverTimestamp(),
+  };
+
   try {
-    await updateDoc(ref, {
-      [totalField]: increment(1),
-      updatedAt: serverTimestamp(),
-    });
+    await updateDoc(ref, updatePayload);
+    return true;
   } catch (err) {
     const code = (err as { code?: string })?.code;
-    if (code === 'not-found') {
-      await setDoc(ref, {
-        id: statId,
-        campaignId,
-        placement,
-        impressions: eventType === 'impression' ? 1 : 0,
-        clicks: eventType === 'click' ? 1 : 0,
-        updatedAt: serverTimestamp(),
-      });
+    if (code === 'not-found' || code === 'permission-denied') {
+      try {
+        await setDoc(ref, {
+          id: statId,
+          campaignId,
+          placement,
+          impressions: eventType === 'impression' ? 1 : 0,
+          clicks: eventType === 'click' ? 1 : 0,
+          updatedAt: serverTimestamp(),
+        });
+        return true;
+      } catch (createErr) {
+        try {
+          await updateDoc(ref, updatePayload);
+          return true;
+        } catch (retryErr) {
+          console.warn('[DirectAds] Unable to record placement stat:', createErr, retryErr);
+          return false;
+        }
+      }
     }
+    console.warn('[DirectAds] Unable to update placement stat:', err);
+    return false;
   }
 }
 
@@ -478,11 +521,15 @@ export function trackAdImpression(
   cooldownMinutes: number
 ): void {
   if (!campaignId || !VALID_PLACEMENTS.has(placement)) return;
-  if (!shouldRecordImpression(campaignId, placement, cooldownMinutes)) return;
-  void Promise.allSettled([
+  if (!canRecordImpression(campaignId, placement, cooldownMinutes)) return;
+  void Promise.all([
     incrementCampaignStat(campaignId, 'impression', device),
     incrementPlacementStat(campaignId, placement, 'impression'),
-  ]);
+  ]).then(([campOk, placeOk]) => {
+    if (campOk || placeOk) {
+      markImpressionRecorded(campaignId, placement);
+    }
+  });
 }
 
 export function trackAdClick(

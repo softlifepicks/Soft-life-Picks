@@ -438,20 +438,20 @@ export function AdSlot({
       (entries) => {
         const entry = entries[0];
         if (!entry) return;
-        if (entry.isIntersecting && entry.intersectionRatio >= 0.5) {
+        if (entry.isIntersecting && entry.intersectionRatio >= 0.25) {
           if (timer === null) {
             timer = window.setTimeout(() => {
               impressionRecordedRef.current = key;
               recordImpression(campaign.id, placement);
               observer.disconnect();
-            }, 1000);
+            }, 750);
           }
         } else if (timer !== null) {
           window.clearTimeout(timer);
           timer = null;
         }
       },
-      { threshold: [0.5] }
+      { threshold: [0.25] }
     );
 
     observer.observe(el);

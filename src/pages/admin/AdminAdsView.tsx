@@ -50,9 +50,10 @@ import {
   validateImageFileForUpload,
 } from '../../lib/imageFormats';
 import { uploadImageFile } from '../../lib/mediaUpload';
-import { makeId } from '../../lib/cmsService';
+import { fetchAffiliateClicks, makeId } from '../../lib/cmsService';
 import { useAds } from '../../context/AdContext';
 import { ConfirmDialog } from '../../components/admin/ConfirmDialog';
+import { MonetizationBreakdownPanel } from '../../components/admin/MonetizationBreakdownPanel';
 import { AdCreativeRenderer } from '../../components/ads/AdSlot';
 import { AdCampaignEditor } from './AdCampaignEditor';
 import {
@@ -71,7 +72,14 @@ import {
   type AdSettingsData,
   type AdStat,
 } from '../../types/ads';
-import type { UserRole } from '../../types/cms';
+import type {
+  AffiliateClick,
+  AffiliateLink,
+  Article,
+  ArticleStat,
+  Product,
+  UserRole,
+} from '../../types/cms';
 
 type AdsTab =
   | 'overview'
@@ -116,9 +124,19 @@ function escapeCsvCell(val: string | number): string {
 export function AdminAdsView({
   currentUserId,
   role,
+  affiliateLinks = [],
+  products = [],
+  articles = [],
+  articleStats = [],
+  onNavigateAffiliate,
 }: {
   currentUserId: string;
   role: UserRole;
+  affiliateLinks?: AffiliateLink[];
+  products?: Product[];
+  articles?: Article[];
+  articleStats?: ArticleStat[];
+  onNavigateAffiliate?: () => void;
 }) {
   const isOwner = role === 'super_admin';
   const { refreshAds } = useAds();
@@ -129,6 +147,9 @@ export function AdminAdsView({
   const [stats, setStats] = useState<AdStat[]>([]);
   const [placementStats, setPlacementStats] = useState<AdPlacementStat[]>([]);
   const [settings, setSettings] = useState<AdSettingsData>(DEFAULT_AD_SETTINGS);
+  const [affiliateClicks, setAffiliateClicks] = useState<AffiliateClick[]>([]);
+  const [affiliateClicksLoaded, setAffiliateClicksLoaded] = useState(false);
+  const [affiliateClicksLoading, setAffiliateClicksLoading] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -192,6 +213,27 @@ export function AdminAdsView({
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  useEffect(() => {
+    if (tab !== 'analytics' || affiliateClicksLoaded) return;
+    let active = true;
+    setAffiliateClicksLoading(true);
+    fetchAffiliateClicks()
+      .then((rows) => {
+        if (!active) return;
+        setAffiliateClicks(rows);
+        setAffiliateClicksLoaded(true);
+      })
+      .catch(() => {
+        if (active) setAffiliateClicksLoaded(true);
+      })
+      .finally(() => {
+        if (active) setAffiliateClicksLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [tab, affiliateClicksLoaded]);
 
   useEffect(() => {
     if (!previewCampaign) return;
@@ -1246,9 +1288,23 @@ export function AdminAdsView({
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white border border-[#DFD5CA] text-xs font-medium text-[#34312F] hover:border-[#A56572] cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>Export CSV</span>
+              <span>Export Ads CSV</span>
             </button>
           </div>
+
+          <MonetizationBreakdownPanel
+            links={affiliateLinks}
+            products={products}
+            articles={articles}
+            articleStats={articleStats}
+            clicks={affiliateClicks}
+            adCampaigns={campaigns}
+            adStats={stats}
+            adPlacementStats={placementStats}
+            loading={loading || affiliateClicksLoading}
+            showHeader={false}
+            onNavigateAffiliate={onNavigateAffiliate}
+          />
 
           <div className="bg-white border border-[#E5DBD1] rounded-3xl p-6 overflow-x-auto space-y-4">
             <h3 className="font-serif text-lg font-semibold text-[#34312F]">By Campaign</h3>

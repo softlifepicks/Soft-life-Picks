@@ -17,7 +17,6 @@ import { useAuth } from '../context/AuthContext';
 import {
   fetchApprovedArticleComments,
   submitArticleComment,
-  submitOfficialArticleReply,
 } from '../lib/cmsService';
 import type { ArticleComment } from '../types/cms';
 
@@ -33,6 +32,8 @@ interface ArticleCommentsSectionProps {
   articleId: string;
   articleSlug: string;
   articleTitle?: string;
+  articleAuthorId?: string;
+  articleAuthorName?: string;
   isReview?: boolean;
   onSummaryChange?: (summary: QaSummarySnapshot) => void;
 }
@@ -166,10 +167,22 @@ export function ArticleCommentsSection({
   articleId,
   articleSlug,
   articleTitle,
+  articleAuthorId,
+  articleAuthorName,
   isReview = true,
   onSummaryChange,
 }: ArticleCommentsSectionProps) {
-  const { isAuthorizedTeamMember, cmsUser } = useAuth();
+  const { cmsUser, role, authReady } = useAuth();
+  const resolvedAuthorName = (articleAuthorName || '').trim();
+  const canSignAsEditorialTeam = Boolean(
+    authReady &&
+      cmsUser &&
+      cmsUser.status === 'active' &&
+      (role === 'super_admin' ||
+        role === 'editor' ||
+        (role === 'author' && articleAuthorId && cmsUser.uid === articleAuthorId))
+  );
+  const officialReplyName = resolvedAuthorName || cmsUser?.displayName || 'Editorial Team';
   const composerRef = useRef<HTMLDivElement | null>(null);
   const composerInputRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -208,7 +221,6 @@ export function ArticleCommentsSection({
   const [activeReplyParentId, setActiveReplyParentId] = useState<string | null>(null);
   const [replyAuthor, setReplyAuthor] = useState('');
   const [replyBody, setReplyBody] = useState('');
-  const [replyAsOfficial, setReplyAsOfficial] = useState(true);
   const [replyHoneypot, setReplyHoneypot] = useState('');
   const [replySubmitting, setReplySubmitting] = useState(false);
   const [replyError, setReplyError] = useState<string | null>(null);
@@ -231,10 +243,15 @@ export function ArticleCommentsSection({
   }, [articleId]);
 
   useEffect(() => {
-    if (isAuthorizedTeamMember && cmsUser?.displayName && !replyAuthor) {
-      setReplyAuthor(cmsUser.displayName);
+    if (!authReady) return;
+    if (canSignAsEditorialTeam) {
+      setReplyAuthor(officialReplyName);
+    } else {
+      setReplyAuthor((prev) =>
+        prev === officialReplyName || prev === cmsUser?.displayName ? '' : prev
+      );
     }
-  }, [isAuthorizedTeamMember, cmsUser?.displayName, replyAuthor]);
+  }, [articleId, authReady, canSignAsEditorialTeam, officialReplyName, cmsUser?.displayName]);
 
   useEffect(() => {
     let active = true;
@@ -421,9 +438,10 @@ export function ArticleCommentsSection({
     setActiveReplyParentId((prev) => (prev === parentId ? null : parentId));
     setReplyError(null);
     setReplyBody('');
-    if (isAuthorizedTeamMember && cmsUser?.displayName) {
-      setReplyAuthor(cmsUser.displayName);
-      setReplyAsOfficial(true);
+    if (canSignAsEditorialTeam) {
+      setReplyAuthor(officialReplyName);
+    } else if (replyAuthor === officialReplyName) {
+      setReplyAuthor('');
     }
   };
 
@@ -498,9 +516,9 @@ export function ArticleCommentsSection({
       return;
     }
 
-    const cleanName = replyAuthor.trim();
+    const cleanName = canSignAsEditorialTeam ? officialReplyName : replyAuthor.trim();
     const cleanBody = replyBody.trim();
-    if (cleanName.length < 2) {
+    if (!canSignAsEditorialTeam && cleanName.length < 2) {
       setReplyError('Please enter your name (at least 2 characters).');
       return;
     }
@@ -515,36 +533,22 @@ export function ArticleCommentsSection({
 
     setReplySubmitting(true);
     try {
-      if (isAuthorizedTeamMember && replyAsOfficial) {
-        const posted = await submitOfficialArticleReply({
-          articleId,
-          articleSlug,
-          parentId: parent.id,
-          authorName: cleanName || 'Editorial Team',
-          content: cleanBody,
-          ...(parent.topic ? { topic: parent.topic } : {}),
-        });
-        setComments((prev) => [...prev, posted]);
-        setReplyNoticeByParent((prev) => ({
-          ...prev,
-          [parent.id]: 'Editorial Team reply published live.',
-        }));
-      } else {
-        await submitArticleComment({
-          articleId,
-          articleSlug,
-          authorName: cleanName,
-          content: cleanBody,
-          kind: 'answer',
-          parentId: parent.id,
-          ...(parent.topic ? { topic: parent.topic } : {}),
-        });
-        setReplyNoticeByParent((prev) => ({
-          ...prev,
-          [parent.id]:
-            'Thank you! Your reply has been submitted and will appear once approved by our editors.',
-        }));
-      }
+      await submitArticleComment({
+        articleId,
+        articleSlug,
+        authorName: cleanName,
+        content: cleanBody,
+        kind: 'answer',
+        parentId: parent.id,
+        ...(parent.topic ? { topic: parent.topic } : {}),
+        ...(canSignAsEditorialTeam ? { isOfficial: true } : {}),
+      });
+      setReplyNoticeByParent((prev) => ({
+        ...prev,
+        [parent.id]: canSignAsEditorialTeam
+          ? 'Thank you! Your Editorial Team reply has been submitted and will appear once approved by an admin or editor.'
+          : 'Thank you! Your reply has been submitted and will appear as Public once approved by an admin or editor.',
+      }));
       setReplyBody('');
       setActiveReplyParentId(null);
     } catch {
@@ -995,11 +999,19 @@ export function ArticleCommentsSection({
                         }`}
                       >
                         <div className="flex flex-wrap items-center gap-2 text-xs">
-                          <span className="font-semibold text-[#34312F]">{reply.authorName}</span>
-                          {reply.isOfficial && (
+                          <span className="font-semibold text-[#34312F]">
+                            {reply.isOfficial
+                              ? resolvedAuthorName || reply.authorName
+                              : reply.authorName}
+                          </span>
+                          {reply.isOfficial ? (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#F4E8E5] text-[#7D4652] text-[10px] font-medium">
                               <BadgeCheck className="w-3 h-3 text-[#A56572]" />
                               <span>Editorial Team</span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#F2ECE6] border border-[#E2D8CE] text-[#6B645E] text-[10px] font-medium">
+                              Public
                             </span>
                           )}
                           <span className="text-[11px] text-[#8A8078]">
@@ -1044,29 +1056,29 @@ export function ArticleCommentsSection({
                           ? `Answer ${item.authorName}’s question`
                           : `Reply to ${item.authorName}`}
                       </p>
-                      {isAuthorizedTeamMember && (
-                        <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#7D4652] cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={replyAsOfficial}
-                            onChange={(e) => setReplyAsOfficial(e.target.checked)}
-                            className="accent-[#A56572]"
-                          />
-                          <span>Post live as Editorial Team</span>
-                        </label>
+                      {authReady && canSignAsEditorialTeam && (
+                        <div className="inline-flex items-center gap-1.5 text-[11px] text-[#5E5751]">
+                          <span className="font-semibold text-[#34312F]">{officialReplyName}</span>
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#F4E8E5] text-[#7D4652] text-[10px] font-medium">
+                            <BadgeCheck className="w-3 h-3 text-[#A56572]" />
+                            <span>Editorial Team</span>
+                          </span>
+                        </div>
                       )}
                     </div>
 
-                    <input
-                      type="text"
-                      required
-                      maxLength={80}
-                      value={replyAuthor}
-                      onChange={(e) => setReplyAuthor(e.target.value)}
-                      placeholder="Your name"
-                      aria-label="Your name"
-                      className="w-full sm:max-w-xs px-3.5 py-2 bg-[#FFFDFC] border border-[#DFD5CA] rounded-full text-xs text-[#34312F] focus:outline-none focus:border-[#A56572]"
-                    />
+                    {!canSignAsEditorialTeam && (
+                      <input
+                        type="text"
+                        required
+                        maxLength={80}
+                        value={replyAuthor}
+                        onChange={(e) => setReplyAuthor(e.target.value)}
+                        placeholder="Your name"
+                        aria-label="Your name"
+                        className="w-full sm:max-w-xs px-3.5 py-2 bg-[#FFFDFC] border border-[#DFD5CA] rounded-full text-xs text-[#34312F] focus:outline-none focus:border-[#A56572]"
+                      />
+                    )}
 
                     <textarea
                       rows={2}
@@ -1087,9 +1099,11 @@ export function ArticleCommentsSection({
 
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-[11px] text-[#8A8078]">
-                        {isAuthorizedTeamMember && replyAsOfficial
-                          ? 'Will appear immediately with the Editorial Team badge.'
-                          : 'Moderated before appearing publicly.'}
+                        {!authReady
+                          ? 'Replies are reviewed before appearing publicly.'
+                          : canSignAsEditorialTeam
+                          ? `Will appear as ${officialReplyName} (Editorial Team) after admin or editor approval.`
+                          : 'Will appear as Public after admin or editor approval.'}
                       </span>
                       <div className="flex items-center gap-2">
                         <button

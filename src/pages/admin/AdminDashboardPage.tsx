@@ -109,6 +109,7 @@ export function AdminDashboardPage() {
     categories,
     products,
     affiliateLinks,
+    articleStats,
     globalSettings,
     homepageSettings,
     fromFirestore,
@@ -484,7 +485,10 @@ export function AdminDashboardPage() {
           <AdminAffiliateView
             links={affiliateLinks}
             products={products}
+            articles={adminArticles}
+            articleStats={articleStats}
             onRefresh={handleRefreshAll}
+            onNavigateAds={() => setSection('ads')}
           />
         )}
 
@@ -492,6 +496,11 @@ export function AdminDashboardPage() {
           <AdminAdsView
             currentUserId={cmsUser.uid}
             role={role}
+            affiliateLinks={affiliateLinks}
+            products={products}
+            articles={adminArticles}
+            articleStats={articleStats}
+            onNavigateAffiliate={() => setSection('affiliate')}
           />
         )}
 

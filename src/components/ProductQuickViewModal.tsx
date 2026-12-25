@@ -375,12 +375,6 @@ export function ProductQuickViewModal() {
                   </button>
                 )}
               </div>
-
-              {(hasAmazonUrl || hasStorefrontUrl) && (
-                <p className="text-[11px] text-[#7B736C] leading-relaxed">
-                  Affiliate link: SoftLifePicks may earn a commission on qualifying purchases at no extra cost to you.
-                </p>
-              )}
             </div>
           </div>
         </div>

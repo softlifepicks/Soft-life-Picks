@@ -522,10 +522,19 @@ export function CategoryQaModal({
                               <div key={reply.id} className="space-y-1">
                                 <div className="flex items-center gap-1.5 text-[11px] text-[#7B736C]">
                                   <span className="font-semibold text-[#4C4540]">
-                                    {reply.authorName}
+                                    {reply.isOfficial
+                                      ? (item.article.authorName || '').trim() || reply.authorName
+                                      : reply.authorName}
                                   </span>
-                                  {reply.isOfficial && (
-                                    <BadgeCheck className="h-3 w-3 text-[#A56572]" />
+                                  {reply.isOfficial ? (
+                                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#F4E8E5] text-[#7D4652] text-[10px] font-medium">
+                                      <BadgeCheck className="h-3 w-3 text-[#A56572]" />
+                                      <span>Editorial Team</span>
+                                    </span>
+                                  ) : (
+                                    <span className="inline-flex items-center px-1.5 py-0.5 rounded-full bg-[#F2ECE6] border border-[#E2D8CE] text-[#6B645E] text-[10px] font-medium">
+                                      Public
+                                    </span>
                                   )}
                                   <span aria-hidden="true">·</span>
                                   <span>{reply.dateLabel}</span>

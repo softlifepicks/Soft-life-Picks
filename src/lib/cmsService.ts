@@ -40,6 +40,7 @@ import {
   normalizeImageMimeType,
   SUPPORTED_IMAGE_MIME_TYPES,
 } from './imageFormats';
+import { resolveFeaturedImageAlt } from './seo';
 import type {
   ActivityLog,
   AffiliateClick,
@@ -800,7 +801,10 @@ function sanitizeArticlePayload(article: Article, fallbackUid: string): Article 
     title: cleanTitle,
     slug: cleanSlug,
     featuredImage: normalizeOptionalUrl(article.featuredImage),
-    featuredImageAlt: truncateSafe((article.featuredImageAlt || '').trim(), 400),
+    featuredImageAlt: truncateSafe(
+      resolveFeaturedImageAlt(article.featuredImageAlt, normalizeOptionalUrl(article.featuredImage)),
+      400
+    ),
     shortDescription: shortDesc,
     content: truncateSafe(article.content || '<p></p>', 250000),
     summary: summaryText,

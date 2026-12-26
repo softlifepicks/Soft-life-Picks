@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { ArrowRight, Bookmark, Flame, Search, Sparkles, Tag, X } from 'lucide-react';
 import { useSiteData } from '../context/SiteDataContext';
 import { useWishlist } from '../context/WishlistContext';
-import { applySeoMeta, getArticleUrl } from '../lib/seo';
+import { applySeoMeta, getArticleUrl, resolveFeaturedImageAlt } from '../lib/seo';
 import { isProductReviewArticle } from '../lib/articleKind';
 import { PublicLayout } from '../components/PublicLayout';
 import { EditorialImage } from '../components/EditorialImage';
@@ -441,7 +441,7 @@ export function BlogPage() {
               >
                 <EditorialImage
                   src={spotlightArticle.featuredImage}
-                  alt={spotlightArticle.featuredImageAlt || spotlightArticle.title}
+                  alt={resolveFeaturedImageAlt(spotlightArticle.featuredImageAlt, spotlightArticle.featuredImage, spotlightArticle.title)}
                   eager
                   fallbackTitle={spotlightArticle.title}
                   className="w-full h-full object-cover matte-img-zoom"

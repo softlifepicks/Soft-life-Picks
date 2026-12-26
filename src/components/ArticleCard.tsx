@@ -2,7 +2,7 @@ import { memo } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, Bookmark } from 'lucide-react';
 import type { Article } from '../types/cms';
-import { getArticleUrl } from '../lib/seo';
+import { getArticleUrl, resolveFeaturedImageAlt } from '../lib/seo';
 import { isProductReviewArticle } from '../lib/articleKind';
 import { getAuthorProfileUrl } from '../lib/authors';
 import { prefetchRoute } from '../lib/routePrefetch';
@@ -54,7 +54,7 @@ export const ArticleCard = memo(function ArticleCard({
         <Link to={href} onFocus={() => prefetchRoute(href)} className="block w-full h-full">
           <EditorialImage
             src={article.featuredImage}
-            alt={article.featuredImageAlt || article.title}
+            alt={resolveFeaturedImageAlt(article.featuredImageAlt, article.featuredImage, article.title)}
             fallbackTitle={article.title}
             className="w-full h-full object-cover matte-img-zoom"
           />

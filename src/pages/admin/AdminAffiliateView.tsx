@@ -1,18 +1,53 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { BarChart3, ExternalLink, Link2, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  BarChart3,
+  ExternalLink,
+  Link2,
+  Plus,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  Trash2,
+  Zap,
+} from 'lucide-react';
 import { fetchAllAdAdminData } from '../../lib/adService';
+import {
+  checkAffiliateUrlsBatch,
+  fetchAffiliateCronStatus,
+  isHealthScanStale,
+  loadLinkHealthStore,
+  runQuickHeadScanBatch,
+  saveLinkHealthStore,
+  triggerAffiliateCronRunNow,
+  updateAffiliateCronConfig,
+  type AffiliateCronState,
+  type HeadScanResult,
+  type LinkHealthStore,
+} from '../../lib/affiliateHealth';
+import {
+  analyzeAffiliateUrlFix,
+  type UrlFixProposal,
+} from '../../lib/affiliateUrlFixer';
 import {
   deleteAffiliateLinkById,
   fetchAffiliateClicks,
   makeId,
   saveAffiliateLink,
+  saveProduct,
   syncProductAffiliateLink,
 } from '../../lib/cmsService';
 import { resolveAffiliateNetwork } from '../../lib/monetizationMetrics';
 import type { AdCampaign, AdPlacementStat, AdStat } from '../../types/ads';
 import type { AffiliateClick, AffiliateLink, Article, ArticleStat, Product } from '../../types/cms';
 import { ConfirmDialog } from '../../components/admin/ConfirmDialog';
+import {
+  AffiliateHealthPanel,
+  type AffiliateHealthRowItem,
+} from '../../components/admin/AffiliateHealthPanel';
 import { MonetizationBreakdownPanel } from '../../components/admin/MonetizationBreakdownPanel';
+import { QuickHeadScanPanel } from '../../components/admin/QuickHeadScanPanel';
+import { WeeklyCronCard } from '../../components/admin/WeeklyCronCard';
 
 interface AdminAffiliateViewProps {
   links: AffiliateLink[];
@@ -45,7 +80,7 @@ export function AdminAffiliateView({
   onRefresh,
   onNavigateAds,
 }: AdminAffiliateViewProps) {
-  const [viewMode, setViewMode] = useState<'breakdown' | 'links'>('breakdown');
+  const [viewMode, setViewMode] = useState<'breakdown' | 'health' | 'headscan' | 'links'>('breakdown');
   const [search, setSearch] = useState('');
   const [sourceFilter, setSourceFilter] = useState<'all' | 'tracked' | 'products'>('all');
   const [clicks, setClicks] = useState<AffiliateClick[]>([]);
@@ -54,6 +89,22 @@ export function AdminAffiliateView({
   const [adStats, setAdStats] = useState<AdStat[]>([]);
   const [adPlacementStats, setAdPlacementStats] = useState<AdPlacementStat[]>([]);
   const [adDataUnavailable, setAdDataUnavailable] = useState(false);
+  const [healthStore, setHealthStore] = useState<LinkHealthStore>(() => loadLinkHealthStore());
+  const [healthScanning, setHealthScanning] = useState(false);
+  const [healthScanningIds, setHealthScanningIds] = useState<Set<string>>(new Set());
+  const [healthProgress, setHealthProgress] = useState<{ done: number; total: number } | null>(null);
+  const [headResultsById, setHeadResultsById] = useState<Record<string, HeadScanResult>>({});
+  const [headScanning, setHeadScanning] = useState(false);
+  const [headScanningIds, setHeadScanningIds] = useState<Set<string>>(new Set());
+  const [headProgress, setHeadProgress] = useState<{ done: number; total: number } | null>(null);
+  const [headElapsedMs, setHeadElapsedMs] = useState<number | null>(null);
+  const [fixingUrls, setFixingUrls] = useState(false);
+  const [fixingUrlIds, setFixingUrlIds] = useState<Set<string>>(new Set());
+  const [cronState, setCronState] = useState<AffiliateCronState | null>(null);
+  const [cronLoading, setCronLoading] = useState(true);
+  const [cronRunning, setCronRunning] = useState(false);
+  const [cronSaving, setCronSaving] = useState(false);
+  const autoScanTriggeredRef = useRef(false);
   const [editing, setEditing] = useState<AffiliateLink | null>(null);
   const [isNew, setIsNew] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -100,6 +151,91 @@ export function AdminAffiliateView({
     };
   }, []);
 
+  useEffect(() => {
+    let active = true;
+    setCronLoading(true);
+    fetchAffiliateCronStatus()
+      .then((res) => {
+        if (!active) return;
+        setCronState(res.state);
+        setCronRunning(res.running);
+      })
+      .catch(() => {
+        // Non-fatal if background cron endpoint is unavailable
+      })
+      .finally(() => {
+        if (active) setCronLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleToggleWeeklyCron = useCallback(async (enabled: boolean) => {
+    setCronSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await updateAffiliateCronConfig(enabled);
+      setCronState(res.state);
+      setCronRunning(res.running);
+      setNotice(
+        enabled
+          ? 'Weekly automated background URL scan enabled (runs every 7 days).'
+          : 'Weekly automated background URL scan paused.'
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update weekly scan schedule.');
+    } finally {
+      setCronSaving(false);
+    }
+  }, []);
+
+  const handleLoadCronResults = useCallback(
+    (sourceState?: AffiliateCronState | null) => {
+      const target = sourceState ?? cronState;
+      if (!target?.results?.length) return;
+      setHeadResultsById((prev) => {
+        const next = { ...prev };
+        target.results.forEach((r) => {
+          next[r.id] = r;
+        });
+        return next;
+      });
+      setHeadElapsedMs(target.lastRunDurationMs ?? null);
+      setViewMode('headscan');
+      setNotice(`Loaded ${target.results.length} status results from the last background scan.`);
+    },
+    [cronState]
+  );
+
+  const handleRunWeeklyCronNow = useCallback(async () => {
+    setCronRunning(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await triggerAffiliateCronRunNow();
+      setCronState(res.state);
+      setCronRunning(res.running);
+      if (res.state.results.length > 0) {
+        setHeadResultsById((prev) => {
+          const next = { ...prev };
+          res.state.results.forEach((r) => {
+            next[r.id] = r;
+          });
+          return next;
+        });
+        setHeadElapsedMs(res.state.lastRunDurationMs ?? null);
+      }
+      setNotice(
+        `Background batch URL scan finished (${res.state.lastRunSummary?.total ?? 0} links checked).`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to run scheduled background scan.');
+      setCronRunning(false);
+    }
+  }, []);
+
   const clicksByProductId = useMemo(() => {
     const map = new Map<string, number>();
     clicks.forEach((c) => {
@@ -140,6 +276,289 @@ export function AdminAffiliateView({
     products.forEach((p) => map.set(p.id, p));
     return map;
   }, [products]);
+
+  const allHealthItems = useMemo<AffiliateHealthRowItem[]>(() => {
+    const tracked: AffiliateHealthRowItem[] = links.map((link) => {
+      const linkedProduct = link.productId ? productById.get(link.productId) : undefined;
+      return {
+        key: `link:${link.id}`,
+        source: 'tracked',
+        label: link.label,
+        network: resolveAffiliateNetwork(
+          link.destinationUrl,
+          linkedProduct?.network || linkedProduct?.marketplace
+        ),
+        destinationUrl: link.destinationUrl,
+        active: link.active,
+        link,
+        product: linkedProduct,
+      };
+    });
+    const fromProducts: AffiliateHealthRowItem[] = unsyncedProducts.map((product) => ({
+      key: `prod:${product.id}`,
+      source: 'product',
+      label: product.name,
+      network: resolveAffiliateNetwork(product.amazonUrl, product.network || product.marketplace),
+      destinationUrl: product.amazonUrl,
+      active: true,
+      product,
+    }));
+    return [...tracked, ...fromProducts];
+  }, [links, unsyncedProducts, productById]);
+
+  const healthCounts = useMemo(() => {
+    let broken = 0;
+    let warning = 0;
+    allHealthItems.forEach((item) => {
+      const res = healthStore.resultsById[item.key];
+      if (!res || res.url !== item.destinationUrl.trim()) return;
+      if (res.status === 'broken') broken += 1;
+      else if (res.status === 'warning') warning += 1;
+    });
+    return { broken, warning };
+  }, [allHealthItems, healthStore.resultsById]);
+
+  const handleToggleAutoCheck = useCallback((enabled: boolean) => {
+    setHealthStore((prev) => {
+      const next: LinkHealthStore = { ...prev, autoCheckEnabled: enabled };
+      saveLinkHealthStore(next);
+      return next;
+    });
+  }, []);
+
+  const handleRunHealthScan = useCallback(
+    async (targetItems?: AffiliateHealthRowItem[], opts?: { silent?: boolean }) => {
+      const list = targetItems && targetItems.length > 0 ? targetItems : allHealthItems;
+      if (list.length === 0 || healthScanning) return;
+
+      const isFullScan = list.length === allHealthItems.length;
+      setHealthScanning(true);
+      setHealthScanningIds(new Set(list.map((i) => i.key)));
+      setHealthProgress({ done: 0, total: list.length });
+      if (!opts?.silent) {
+        setError(null);
+        setNotice(null);
+      }
+
+      try {
+        await checkAffiliateUrlsBatch(
+          list.map((i) => ({ id: i.key, url: i.destinationUrl })),
+          (batchResults, done, total) => {
+            setHealthProgress({ done, total });
+            setHealthScanningIds((prev) => {
+              const next = new Set(prev);
+              batchResults.forEach((r) => next.delete(r.id));
+              return next;
+            });
+            setHealthStore((prev) => {
+              const nextMap = { ...prev.resultsById };
+              batchResults.forEach((r) => {
+                nextMap[r.id] = r;
+              });
+              const nextStore: LinkHealthStore = {
+                ...prev,
+                resultsById: nextMap,
+                lastScanAt:
+                  isFullScan && done === total ? new Date().toISOString() : prev.lastScanAt,
+              };
+              saveLinkHealthStore(nextStore);
+              return nextStore;
+            });
+          }
+        );
+
+        if (!opts?.silent) {
+          setNotice(
+            `Health check completed for ${list.length} ${list.length === 1 ? 'link' : 'links'}.`
+          );
+        }
+      } catch (err) {
+        if (!opts?.silent) {
+          setError(err instanceof Error ? err.message : 'Unable to run link health check.');
+        }
+      } finally {
+        setHealthScanning(false);
+        setHealthScanningIds(new Set());
+        setHealthProgress(null);
+      }
+    },
+    [allHealthItems, healthScanning]
+  );
+
+  const handleRunHeadScan = useCallback(
+    async (targetItems?: AffiliateHealthRowItem[]) => {
+      const list = targetItems && targetItems.length > 0 ? targetItems : allHealthItems;
+      if (list.length === 0 || headScanning) return;
+
+      const isFullScan = list.length === allHealthItems.length;
+      setHeadScanning(true);
+      setHeadScanningIds(new Set(list.map((i) => i.key)));
+      setHeadProgress({ done: 0, total: list.length });
+      setError(null);
+      setNotice(null);
+
+      try {
+        const { elapsedMs } = await runQuickHeadScanBatch(
+          list.map((i) => ({ id: i.key, url: i.destinationUrl })),
+          (batchResults, done, total) => {
+            setHeadProgress({ done, total });
+            setHeadScanningIds((prev) => {
+              const next = new Set(prev);
+              batchResults.forEach((r) => next.delete(r.id));
+              return next;
+            });
+            setHeadResultsById((prev) => {
+              const next = { ...prev };
+              batchResults.forEach((r) => {
+                next[r.id] = r;
+              });
+              return next;
+            });
+          }
+        );
+
+        if (isFullScan) {
+          setHeadElapsedMs(elapsedMs);
+        }
+        setNotice(
+          `Quick HEAD scan completed for ${list.length} ${list.length === 1 ? 'link' : 'links'} in ${(elapsedMs / 1000).toFixed(2)}s.`
+        );
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Unable to run quick HEAD scan.');
+      } finally {
+        setHeadScanning(false);
+        setHeadScanningIds(new Set());
+        setHeadProgress(null);
+      }
+    },
+    [allHealthItems, headScanning]
+  );
+
+  const fixProposalsById = useMemo<Record<string, UrlFixProposal>>(() => {
+    const map: Record<string, UrlFixProposal> = {};
+    allHealthItems.forEach((item) => {
+      const proposal = analyzeAffiliateUrlFix(item.destinationUrl, {
+        headResult: headResultsById[item.key],
+        healthResult: healthStore.resultsById[item.key],
+      });
+      if (proposal) {
+        map[item.key] = proposal;
+      }
+    });
+    return map;
+  }, [allHealthItems, headResultsById, healthStore.resultsById]);
+
+  const handleAutoFixUrls = useCallback(
+    async (targets: Array<{ item: AffiliateHealthRowItem; proposal: UrlFixProposal }>) => {
+      if (targets.length === 0 || fixingUrls) return;
+      setFixingUrls(true);
+      setFixingUrlIds(new Set(targets.map((t) => t.item.key)));
+      setError(null);
+      setNotice(null);
+
+      const fixedKeys: string[] = [];
+      const fixedForRescan: Array<{ id: string; url: string }> = [];
+      const failedLabels: string[] = [];
+
+      try {
+        for (const { item, proposal } of targets) {
+          const nextUrl = proposal.fixedUrl.trim();
+          if (!/^https?:\/\//i.test(nextUrl)) {
+            failedLabels.push(item.label);
+            continue;
+          }
+          try {
+            if (item.source === 'tracked' && item.link) {
+              if (item.product && item.product.amazonUrl.trim() === item.destinationUrl.trim()) {
+                await saveProduct({ ...item.product, amazonUrl: nextUrl }, false);
+              }
+              await saveAffiliateLink({ ...item.link, destinationUrl: nextUrl }, false);
+            } else if (item.source === 'product' && item.product) {
+              await saveProduct({ ...item.product, amazonUrl: nextUrl }, false);
+            } else {
+              continue;
+            }
+            fixedKeys.push(item.key);
+            fixedForRescan.push({ id: item.key, url: nextUrl });
+          } catch {
+            failedLabels.push(item.label);
+          }
+        }
+
+        if (fixedKeys.length > 0) {
+          // Clear stale results for fixed keys so UI reflects fresh URLs immediately
+          setHealthStore((prev) => {
+            const nextResults = { ...prev.resultsById };
+            fixedKeys.forEach((k) => delete nextResults[k]);
+            const nextStore: LinkHealthStore = { ...prev, resultsById: nextResults };
+            saveLinkHealthStore(nextStore);
+            return nextStore;
+          });
+          setHeadResultsById((prev) => {
+            const next = { ...prev };
+            fixedKeys.forEach((k) => delete next[k]);
+            return next;
+          });
+
+          await onRefresh();
+
+          // Re-check newly fixed URLs in the background for live verification
+          if (viewMode === 'headscan') {
+            try {
+              const { results } = await runQuickHeadScanBatch(fixedForRescan);
+              setHeadResultsById((prev) => {
+                const next = { ...prev };
+                results.forEach((r) => {
+                  next[r.id] = r;
+                });
+                return next;
+              });
+            } catch {
+              // Non-fatal; URLs were already saved
+            }
+          } else {
+            try {
+              const results = await checkAffiliateUrlsBatch(fixedForRescan);
+              setHealthStore((prev) => {
+                const nextMap = { ...prev.resultsById };
+                results.forEach((r) => {
+                  nextMap[r.id] = r;
+                });
+                const nextStore: LinkHealthStore = { ...prev, resultsById: nextMap };
+                saveLinkHealthStore(nextStore);
+                return nextStore;
+              });
+            } catch {
+              // Non-fatal; URLs were already saved
+            }
+          }
+        }
+
+        if (failedLabels.length > 0) {
+          setError(
+            `Updated ${fixedKeys.length} URLs, but failed to update: ${failedLabels.slice(0, 3).join(', ')}.`
+          );
+        } else if (fixedKeys.length > 0) {
+          setNotice(
+            `Auto-fixed ${fixedKeys.length} affiliate ${fixedKeys.length === 1 ? 'URL' : 'URLs'} and re-verified status.`
+          );
+        }
+      } finally {
+        setFixingUrls(false);
+        setFixingUrlIds(new Set());
+      }
+    },
+    [fixingUrls, onRefresh, viewMode]
+  );
+
+  useEffect(() => {
+    if (autoScanTriggeredRef.current) return;
+    if (!healthStore.autoCheckEnabled) return;
+    if (allHealthItems.length === 0) return;
+    if (!isHealthScanStale(healthStore.lastScanAt)) return;
+    autoScanTriggeredRef.current = true;
+    void handleRunHealthScan(allHealthItems, { silent: true });
+  }, [allHealthItems, healthStore.autoCheckEnabled, healthStore.lastScanAt, handleRunHealthScan]);
 
   const rows = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -307,6 +726,20 @@ export function AdminAffiliateView({
               <span>{syncing ? 'Syncing...' : `Sync Product Links (${unsyncedProducts.length})`}</span>
             </button>
           )}
+          {allHealthItems.length > 0 && (
+            <button
+              type="button"
+              disabled={headScanning}
+              onClick={() => {
+                setViewMode('headscan');
+                void handleRunHeadScan(allHealthItems);
+              }}
+              className="inline-flex items-center gap-2 px-4 py-2.5 bg-white border border-[#DFD5CA] text-[#34312F] text-sm font-medium rounded-lg hover:bg-[#FAF7F4] hover:border-[#A56572] disabled:opacity-60 cursor-pointer"
+            >
+              <Zap className={`w-4 h-4 text-[#A56572] ${headScanning ? 'animate-pulse' : ''}`} />
+              <span>{headScanning ? 'Scanning…' : 'Quick HEAD Scan'}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -337,6 +770,39 @@ export function AdminAffiliateView({
         >
           <BarChart3 className="w-3.5 h-3.5" />
           <span>Click Breakdown (Article &amp; Network)</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setViewMode('health')}
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
+            viewMode === 'health'
+              ? 'bg-[#34312F] text-white border-[#34312F]'
+              : 'bg-white text-[#5E5751] border-[#DFD5CA] hover:border-[#A56572]'
+          }`}
+        >
+          <ShieldCheck className="w-3.5 h-3.5" />
+          <span>Link Health</span>
+          {healthCounts.broken > 0 ? (
+            <span className="px-1.5 py-0.5 rounded-full bg-[#FDF2F2] text-[#9E3535] text-[10px] font-semibold tabular-nums leading-none">
+              {healthCounts.broken}
+            </span>
+          ) : healthCounts.warning > 0 ? (
+            <span className="px-1.5 py-0.5 rounded-full bg-[#FFFBF2] text-[#6B4F1D] text-[10px] font-semibold tabular-nums leading-none">
+              {healthCounts.warning}
+            </span>
+          ) : null}
+        </button>
+        <button
+          type="button"
+          onClick={() => setViewMode('headscan')}
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
+            viewMode === 'headscan'
+              ? 'bg-[#34312F] text-white border-[#34312F]'
+              : 'bg-white text-[#5E5751] border-[#DFD5CA] hover:border-[#A56572]'
+          }`}
+        >
+          <Zap className="w-3.5 h-3.5" />
+          <span>Quick HEAD Scan</span>
         </button>
         <button
           type="button"
@@ -379,8 +845,107 @@ export function AdminAffiliateView({
         />
       )}
 
+      {viewMode === 'health' && (
+        <div className="space-y-6">
+          <WeeklyCronCard
+            state={cronState}
+            loading={cronLoading}
+            running={cronRunning}
+            saving={cronSaving}
+            onToggle={handleToggleWeeklyCron}
+            onRunNow={handleRunWeeklyCronNow}
+            onLoadResults={() => handleLoadCronResults()}
+          />
+          <AffiliateHealthPanel
+            items={allHealthItems}
+            resultsById={healthStore.resultsById}
+            fixProposalsById={fixProposalsById}
+            lastScanAt={healthStore.lastScanAt}
+            autoCheckEnabled={healthStore.autoCheckEnabled}
+            scanning={healthScanning}
+            scanningIds={healthScanningIds}
+            fixing={fixingUrls}
+            fixingIds={fixingUrlIds}
+            progress={healthProgress}
+            onToggleAutoCheck={handleToggleAutoCheck}
+            onRunScan={(target) => handleRunHealthScan(target)}
+            onAutoFixOne={(item, proposal) => handleAutoFixUrls([{ item, proposal }])}
+            onAutoFixAll={handleAutoFixUrls}
+            onEditLink={(link) => {
+              setViewMode('links');
+              setEditing({ ...link });
+              setIsNew(false);
+              setError(null);
+              setNotice(null);
+            }}
+            onPauseLink={handleQuickToggle}
+          />
+        </div>
+      )}
+
+      {viewMode === 'headscan' && (
+        <div className="space-y-6">
+          <WeeklyCronCard
+            state={cronState}
+            loading={cronLoading}
+            running={cronRunning}
+            saving={cronSaving}
+            onToggle={handleToggleWeeklyCron}
+            onRunNow={handleRunWeeklyCronNow}
+            onLoadResults={() => handleLoadCronResults()}
+          />
+          <QuickHeadScanPanel
+            items={allHealthItems}
+            resultsById={headResultsById}
+            getHealthById={healthStore.resultsById}
+            fixProposalsById={fixProposalsById}
+            scanning={headScanning}
+            scanningIds={headScanningIds}
+            getCheckingIds={healthScanningIds}
+            fixing={fixingUrls}
+            fixingIds={fixingUrlIds}
+            progress={headProgress}
+            elapsedMs={headElapsedMs}
+            onRunHeadScan={handleRunHeadScan}
+            onVerifyViaGet={(item) => handleRunHealthScan([item])}
+            onAutoFixOne={(item, proposal) => handleAutoFixUrls([{ item, proposal }])}
+            onAutoFixAll={handleAutoFixUrls}
+          />
+        </div>
+      )}
+
       {viewMode === 'links' && (
         <div className="space-y-6">
+          {(healthCounts.broken > 0 || healthCounts.warning > 0) && (
+            <div
+              className={`p-3.5 rounded-xl border flex flex-wrap items-center justify-between gap-3 text-xs ${
+                healthCounts.broken > 0
+                  ? 'bg-[#FDF2F2] border-[#F1D5D5] text-[#9E3535]'
+                  : 'bg-[#FFFBF2] border-[#EAD7B1] text-[#6B4F1D]'
+              }`}
+            >
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>
+                  Link health check found{' '}
+                  {healthCounts.broken > 0 ? `${healthCounts.broken} broken` : ''}
+                  {healthCounts.broken > 0 && healthCounts.warning > 0 ? ' and ' : ''}
+                  {healthCounts.warning > 0
+                    ? `${healthCounts.warning} warning${healthCounts.warning === 1 ? '' : 's'}`
+                    : ''}{' '}
+                  among your affiliate destinations.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setViewMode('health')}
+                className="px-3 py-1.5 rounded-full bg-white border border-[#DFD5CA] text-[#34312F] font-medium hover:border-[#A56572] cursor-pointer shrink-0"
+              >
+                Inspect Link Health
+              </button>
+            </div>
+          )}
+
           {editing && (
         <form onSubmit={handleSave} className="bg-white border border-[#EAE1D8] rounded-xl p-6 space-y-4">
           <div className="flex items-center justify-between">
@@ -549,6 +1114,38 @@ export function AdminAffiliateView({
                         {row.network}
                       </span>
                     )}
+                    {(() => {
+                      const h = healthStore.resultsById[row.key];
+                      if (!h || h.url !== row.destinationUrl.trim()) return null;
+                      if (h.status === 'broken') {
+                        return (
+                          <span
+                            title={h.reason}
+                            className="px-2 py-0.5 rounded-full bg-[#FDF2F2] border border-[#F1D5D5] text-[#9E3535] text-[10px] font-medium"
+                          >
+                            Broken{h.statusCode ? ` (${h.statusCode})` : ''}
+                          </span>
+                        );
+                      }
+                      if (h.status === 'warning') {
+                        return (
+                          <span
+                            title={h.reason}
+                            className="px-2 py-0.5 rounded-full bg-[#FFFBF2] border border-[#EAD7B1] text-[#6B4F1D] text-[10px] font-medium"
+                          >
+                            Warning
+                          </span>
+                        );
+                      }
+                      return (
+                        <span
+                          title={h.reason}
+                          className="px-2 py-0.5 rounded-full bg-[#F4F8F4] border border-[#D4E4D4] text-[#2D5F36] text-[10px] font-medium"
+                        >
+                          Healthy
+                        </span>
+                      );
+                    })()}
                   </div>
                   <a
                     href={row.destinationUrl}

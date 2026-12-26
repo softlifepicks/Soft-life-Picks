@@ -17,6 +17,11 @@ import {
 } from '../../lib/cmsService';
 import { isProductReviewArticle } from '../../lib/articleKind';
 import { DEFAULT_MEDIA } from '../../lib/defaults';
+import { runSeoHealthAudit } from '../../lib/seoHealthAudit';
+import {
+  isSeoGradeBelowB,
+  SeoGradeAlertBanner,
+} from '../../components/admin/SeoGradeAlertBanner';
 import type {
   ActivityLog,
   Article,
@@ -112,6 +117,7 @@ export function AdminDashboardPage() {
     articleStats,
     globalSettings,
     homepageSettings,
+    redirects,
     fromFirestore,
     refreshCatalog,
   } = useSiteData();
@@ -168,10 +174,46 @@ export function AdminDashboardPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [syncingStarter, setSyncingStarter] = useState(false);
 
+  const [dismissedSeoGradeKey, setDismissedSeoGradeKey] = useState<string | null>(null);
+
   const unreadMessagesCount = useMemo(
     () => messages.filter((m) => !m.read).length,
     [messages]
   );
+
+  const seoGradeSummary = useMemo(() => {
+    if (initialLoading || (role !== 'super_admin' && role !== 'editor')) return null;
+    if (adminArticles.length === 0 && products.length === 0 && categories.length === 0) {
+      return null;
+    }
+    return runSeoHealthAudit({
+      globalSettings,
+      articles: adminArticles,
+      categories,
+      products,
+      authors: publicAuthors,
+      redirects,
+    }).gradeSummary;
+  }, [
+    initialLoading,
+    role,
+    globalSettings,
+    adminArticles,
+    categories,
+    products,
+    publicAuthors,
+    redirects,
+  ]);
+
+  const seoAlertKey = seoGradeSummary
+    ? `${seoGradeSummary.grade}:${seoGradeSummary.score}`
+    : null;
+  const showSeoAlertBanner =
+    Boolean(seoGradeSummary) &&
+    Boolean(seoAlertKey) &&
+    section !== 'seo' &&
+    isSeoGradeBelowB(seoGradeSummary!) &&
+    dismissedSeoGradeKey !== seoAlertKey;
 
   const loadAdminData = useCallback(async () => {
     if (!authReady || !isAuthorizedTeamMember || !cmsUser || !role) return;
@@ -305,6 +347,14 @@ export function AdminDashboardPage() {
         navBadges={navBadges}
         onOpenSearch={() => setQuickSearchOpen(true)}
       >
+        {showSeoAlertBanner && seoGradeSummary && (
+          <SeoGradeAlertBanner
+            gradeSummary={seoGradeSummary}
+            onOpenSeoAudit={() => setSection('seo')}
+            onDismiss={() => setDismissedSeoGradeKey(seoAlertKey)}
+          />
+        )}
+
         {adminError && (
           <div className="mb-6 max-w-6xl p-4 bg-[#FDF2F2] border border-[#F1D5D5] rounded-xl flex flex-wrap items-center justify-between gap-3 text-xs text-[#9E3535]">
             <span className="break-all">{adminError}</span>
@@ -469,6 +519,9 @@ export function AdminDashboardPage() {
           <AdminSeoView
             globalSettings={globalSettings}
             articles={adminArticles}
+            categories={categories}
+            products={products}
+            authors={publicAuthors}
             canEditGlobal={role === 'super_admin'}
             onEditArticle={(articleId?: string) => {
               if (articleId) {

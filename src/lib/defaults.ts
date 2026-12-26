@@ -22,7 +22,7 @@ export const DEFAULT_GLOBAL_SETTINGS: GlobalSettingsData = {
   brandName: 'SoftLifePicks',
   tagline: 'Soft, Simple Picks for a Beautiful Life.',
   logoUrl: '',
-  faviconUrl: '',
+  faviconUrl: '/assets/aistudio/SITE_FEVICON_85313967.png',
   contactEmail: 'hello@softlifepicks.com',
   contactLocation: 'New York & Los Angeles',
   socialInstagram: 'https://instagram.com/softlifepicks',

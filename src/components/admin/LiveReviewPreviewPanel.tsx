@@ -10,6 +10,7 @@ import {
 import { EditorialImage } from '../EditorialImage';
 import { ReadingTimeBadge } from '../ReadingTimeBadge';
 import { sanitizeEditorialHtml } from '../../lib/sanitizeHtml';
+import { resolveFeaturedImageAlt } from '../../lib/seo';
 import type { Article } from '../../types/cms';
 
 interface LiveReviewPreviewPanelProps {
@@ -101,7 +102,8 @@ export function LiveReviewPreviewPanel({
 
   const hasSummary = Boolean((article.summary || article.shortDescription || '').trim());
   const hasImage = Boolean((article.featuredImage || '').trim());
-  const hasFeaturedAlt = !hasImage || Boolean((article.featuredImageAlt || '').trim());
+  const hasFeaturedAlt =
+    !hasImage || Boolean(resolveFeaturedImageAlt(article.featuredImageAlt, article.featuredImage));
 
   const checksPassed =
     (article.title.trim().length >= 8 ? 1 : 0) +
@@ -223,7 +225,7 @@ export function LiveReviewPreviewPanel({
             <div className="aspect-[16/10] rounded-2xl overflow-hidden bg-[#F2EAE2] border border-[#E8DDD4] mb-6">
               <EditorialImage
                 src={article.featuredImage}
-                alt={article.featuredImageAlt || article.title}
+                alt={resolveFeaturedImageAlt(article.featuredImageAlt, article.featuredImage, article.title)}
                 fallbackTitle={article.title || 'Featured image'}
                 className="w-full h-full object-cover"
               />

@@ -7,14 +7,13 @@ export function AffiliateDisclosurePage() {
   const { globalSettings } = useSiteData();
 
   useEffect(() => {
-    const origin = window.location.origin;
     applySeoMeta({
       title: `Affiliate Disclosure – ${globalSettings.brandName}`,
       description: 'Read how SoftLifePicks participates in the Amazon Associates Program and maintains editorial independence.',
-      canonicalUrl: `${origin}/affiliate-disclosure`,
+      canonicalUrl: 'https://softlifepicks.com/affiliate-disclosure',
       ogImage: globalSettings.seoOgImage,
       siteName: globalSettings.brandName,
-      noIndex: !globalSettings.robotsAllowIndexing,
+      noIndex: true,
       googleSiteVerification: globalSettings.googleSiteVerification,
     });
   }, [globalSettings]);

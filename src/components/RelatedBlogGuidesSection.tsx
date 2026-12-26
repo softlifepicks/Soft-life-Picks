@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, BookOpen } from 'lucide-react';
 import { isProductReviewArticle } from '../lib/articleKind';
-import { getArticleUrl } from '../lib/seo';
+import { getArticleUrl, resolveFeaturedImageAlt } from '../lib/seo';
 import { prefetchRoute } from '../lib/routePrefetch';
 import type { Article } from '../types/cms';
 import { EditorialImage } from './EditorialImage';
@@ -231,7 +231,7 @@ export function RelatedBlogGuidesSection({
                 >
                   <EditorialImage
                     src={guide.featuredImage}
-                    alt={guide.featuredImageAlt || guide.title}
+                    alt={resolveFeaturedImageAlt(guide.featuredImageAlt, guide.featuredImage, guide.title)}
                     fallbackTitle={guide.title}
                     className="w-full h-full object-cover matte-img-zoom"
                   />

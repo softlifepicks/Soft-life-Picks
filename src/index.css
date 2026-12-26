@@ -758,12 +758,14 @@ html.dark .text-\[\#8E4F5C\] {
   color: #E3A7B3;
 }
 
-html.dark .text-\[\#5C8A6B\] {
+html.dark .text-\[\#5C8A6B\],
+html.dark .text-\[\#56845F\] {
   color: #8FC29E;
 }
 
 html.dark .bg-\[\#FAF7F4\],
-html.dark .bg-\[\#FAF6F2\] {
+html.dark .bg-\[\#FAF6F2\],
+html.dark .bg-\[\#FAF6F1\] {
   background-color: #211C1A;
 }
 
@@ -839,6 +841,10 @@ html.dark .bg-\[\#E9D1D7\]\/70 {
   background-color: rgba(165, 101, 114, 0.38);
 }
 
+html.dark .bg-\[\#F4E8E5\]\/75 {
+  background-color: rgba(165, 101, 114, 0.22);
+}
+
 html.dark .bg-\[\#F4E8E5\]\/70 {
   background-color: rgba(50, 35, 38, 0.86);
 }
@@ -868,6 +874,12 @@ html.dark .bg-\[\#4B4643\] {
   background-color: #3F3530;
 }
 
+/* Active reading pace pill inside Table of Contents */
+html.dark [aria-label="Adjust reading pace"] button[aria-pressed="true"] {
+  background-color: #3B322E;
+  color: #F3EDE7;
+}
+
 /* Keep toggle switch thumbs crisp white in both on and off states */
 html.dark button[role="switch"] > span {
   background-color: #FFFDFC;
@@ -887,6 +899,7 @@ html.dark .border-\[\#EFE8E1\],
 html.dark .border-\[\#EAE1D8\],
 html.dark .border-\[\#E7DFD7\],
 html.dark .border-\[\#E6DCD4\],
+html.dark .border-\[\#E6DCD1\],
 html.dark .border-\[\#E5D9CE\],
 html.dark .border-\[\#E6DAD0\],
 html.dark .border-\[\#E3DAD0\],
@@ -1077,7 +1090,8 @@ html.dark .hover\:bg-\[\#4B4643\]:hover {
   color: #FFFFFF;
 }
 
-html.dark .hover\:bg-\[\#A56572\]:hover {
+html.dark .hover\:bg-\[\#A56572\]:hover,
+html.dark .group:hover .group-hover\:bg-\[\#A56572\] {
   background-color: #A56572;
   color: #FFFFFF;
 }

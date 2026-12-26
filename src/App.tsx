@@ -139,21 +139,40 @@ function RedirectMonitor() {
   return null;
 }
 
+const DEFAULT_FAVICON_URL = '/assets/aistudio/SITE_FEVICON_85313967.png';
+const DEFAULT_APPLE_TOUCH_ICON_URL = '/apple-touch-icon.png';
+
 function FaviconSync() {
   const { globalSettings } = useSiteData();
-  const faviconUrl = globalSettings.faviconUrl?.trim() || '';
+  const customFaviconUrl = globalSettings.faviconUrl?.trim() || '';
+  const hasCustomFavicon =
+    Boolean(customFaviconUrl) &&
+    isSafeHttpUrl(customFaviconUrl) &&
+    customFaviconUrl !== DEFAULT_FAVICON_URL;
+  const faviconUrl = hasCustomFavicon ? customFaviconUrl : DEFAULT_FAVICON_URL;
+  const appleTouchUrl = hasCustomFavicon ? customFaviconUrl : DEFAULT_APPLE_TOUCH_ICON_URL;
 
   useEffect(() => {
-    if (!faviconUrl || !isSafeHttpUrl(faviconUrl)) return;
-    let link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
-    if (!link) {
-      link = document.createElement('link');
-      link.rel = 'icon';
-      document.head.appendChild(link);
-    }
-    link.href = faviconUrl;
-    link.type = inferImageMimeType(faviconUrl);
-  }, [faviconUrl]);
+    const mimeType = inferImageMimeType(faviconUrl);
+    const setLink = (rel: string, href: string, type?: string) => {
+      let link = document.querySelector<HTMLLinkElement>(`link[rel="${rel}"]`);
+      if (!link) {
+        link = document.createElement('link');
+        link.rel = rel;
+        document.head.appendChild(link);
+      }
+      link.href = href;
+      if (type) {
+        link.type = type;
+      } else {
+        link.removeAttribute('type');
+      }
+    };
+
+    setLink('icon', faviconUrl, mimeType);
+    setLink('shortcut icon', faviconUrl, mimeType);
+    setLink('apple-touch-icon', appleTouchUrl);
+  }, [faviconUrl, appleTouchUrl]);
 
   return null;
 }

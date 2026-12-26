@@ -536,6 +536,35 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidSeoAuditSnapshot(data) {
+      return data.keys().hasAll([
+        'id', 'grade', 'gradeScore', 'auditScore', 'linksScore', 'metaScore', 'keywordScore',
+        'brokenLinks', 'missingMeta', 'altCoveragePct', 'errorCount', 'warningCount',
+        'checkedArticles', 'source', 'recordedBy', 'createdAt'
+      ])
+        && data.keys().hasOnly([
+          'id', 'grade', 'gradeScore', 'auditScore', 'linksScore', 'metaScore', 'keywordScore',
+          'brokenLinks', 'missingMeta', 'altCoveragePct', 'errorCount', 'warningCount',
+          'checkedArticles', 'source', 'recordedBy', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && data.grade is string && data.grade in ['A+', 'A', 'A-', 'B+', 'B', 'B-', 'C+', 'C', 'C-', 'D', 'F']
+        && data.gradeScore is number && data.gradeScore >= 0 && data.gradeScore <= 100
+        && data.auditScore is number && data.auditScore >= 0 && data.auditScore <= 100
+        && data.linksScore is number && data.linksScore >= 0 && data.linksScore <= 100
+        && data.metaScore is number && data.metaScore >= 0 && data.metaScore <= 100
+        && data.keywordScore is number && data.keywordScore >= 0 && data.keywordScore <= 100
+        && data.brokenLinks is int && data.brokenLinks >= 0 && data.brokenLinks <= 100000
+        && data.missingMeta is int && data.missingMeta >= 0 && data.missingMeta <= 100000
+        && data.altCoveragePct is number && data.altCoveragePct >= 0 && data.altCoveragePct <= 100
+        && data.errorCount is int && data.errorCount >= 0 && data.errorCount <= 100000
+        && data.warningCount is int && data.warningCount >= 0 && data.warningCount <= 100000
+        && data.checkedArticles is int && data.checkedArticles >= 0 && data.checkedArticles <= 100000
+        && data.source is string && data.source in ['auto', 'manual', 'autofix']
+        && isValidId(data.recordedBy)
+        && data.createdAt is timestamp;
+    }
+
     // =========================================================================
     // Collection Rules
     // =========================================================================
@@ -1165,6 +1194,20 @@ service cloud.firestore {
           || (incoming().clicks == existing().clicks + 1 && incoming().impressions == existing().impressions)
         );
       allow delete: if statId is string && statId.size() >= 3 && statId.size() <= 160 && statId.matches('^[a-zA-Z0-9_-]+$') && isSuperAdmin();
+    }
+
+    match /seoAuditSnapshots/{snapshotId} {
+      allow get: if isValidId(snapshotId) && isTeamMember();
+      allow list: if isTeamMember();
+      allow create: if isVerifiedUser()
+        && isValidId(snapshotId)
+        && isValidSeoAuditSnapshot(incoming())
+        && incoming().id == snapshotId
+        && incoming().recordedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && (isSuperAdmin() || isEditor());
+      allow update: if false;
+      allow delete: if isValidId(snapshotId) && isSuperAdmin();
     }
   }
 }

@@ -1,0 +1,10 @@
+User-agent: *
+Allow: /
+Disallow: /admin
+Disallow: /admin/
+Disallow: /api/
+Disallow: /search
+Disallow: /affiliate-disclosure
+Disallow: /affiliate-disclosure/
+
+Sitemap: https://softlifepicks.com/sitemap.xml

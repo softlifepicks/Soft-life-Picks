@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { ArrowRight, Award, BookOpen, FileText, MapPin } from 'lucide-react';
 import { useSiteData } from '../context/SiteDataContext';
 import { buildPublicAuthorsDirectory } from '../lib/authors';
-import { getArticleUrl } from '../lib/seo';
+import { getArticleUrl, resolveFeaturedImageAlt } from '../lib/seo';
 import { isProductReviewArticle } from '../lib/articleKind';
 import { EditorialImage } from './EditorialImage';
 import { ReadingTimeBadge } from './ReadingTimeBadge';
@@ -190,7 +190,7 @@ export function WriterOfTheMonthCard() {
                           <div className="w-12 h-12 rounded-xl overflow-hidden bg-[#F2EAE2] shrink-0">
                             <EditorialImage
                               src={item.featuredImage}
-                              alt={item.featuredImageAlt || item.title}
+                              alt={resolveFeaturedImageAlt(item.featuredImageAlt, item.featuredImage, item.title)}
                               fallbackTitle={item.title}
                               className="w-full h-full object-cover matte-img-zoom"
                             />

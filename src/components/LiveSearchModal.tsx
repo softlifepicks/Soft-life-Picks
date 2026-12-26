@@ -16,7 +16,7 @@ import { useSiteData } from '../context/SiteDataContext';
 import { useQuickView } from '../context/QuickViewContext';
 import { useWishlist } from '../context/WishlistContext';
 import { isProductReviewArticle } from '../lib/articleKind';
-import { getArticleUrl } from '../lib/seo';
+import { getArticleUrl, resolveFeaturedImageAlt } from '../lib/seo';
 import {
   addRecentSearch,
   clearRecentSearches,
@@ -454,7 +454,7 @@ export function LiveSearchModal({ isOpen, onClose }: LiveSearchModalProps) {
           <div className="w-12 h-12 rounded-xl overflow-hidden border border-[#EAE1D6] bg-[#F2EAE2] shrink-0">
             <EditorialImage
               src={art.featuredImage}
-              alt={art.featuredImageAlt || art.title}
+              alt={resolveFeaturedImageAlt(art.featuredImageAlt, art.featuredImage, art.title)}
               fallbackTitle={art.title}
               className="w-full h-full object-cover"
             />

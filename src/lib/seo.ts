@@ -61,6 +61,79 @@ export function formatSlugLabel(slug: string): string {
     .join(' ');
 }
 
+const GENERIC_IMAGE_BASENAMES = new Set([
+  'image',
+  'img',
+  'photo',
+  'picture',
+  'pic',
+  'unnamed',
+  'untitled',
+  'download',
+  'screenshot',
+  'file',
+]);
+
+/**
+ * Derives a clean, human-readable alt text description from an image URL or filename.
+ * Strips query strings, upload timestamp/hash prefixes, and file extensions.
+ */
+export function deriveImageAltFromUrl(rawUrl?: string | null, fallback = ''): string {
+  const input = (rawUrl || '').trim();
+  if (!input) return (fallback || '').trim();
+
+  let basename = '';
+  try {
+    const clean = input.split('?')[0].split('#')[0];
+    const last = clean.split('/').filter(Boolean).pop() || '';
+    basename = decodeURIComponent(last);
+  } catch {
+    basename = input.split('/').pop() || '';
+  }
+
+  const stripped = basename
+    .replace(/\.[a-z0-9]{2,5}$/i, '')
+    .replace(/^\d{10,}-[a-f0-9]{4,16}-/i, '')
+    .replace(/^\d{10,}-/i, '')
+    .replace(/[-_]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (
+    !stripped ||
+    stripped.length < 2 ||
+    /^\d+$/.test(stripped) ||
+    GENERIC_IMAGE_BASENAMES.has(stripped.toLowerCase())
+  ) {
+    return (fallback || '').trim();
+  }
+
+  const formatted = stripped
+    .split(' ')
+    .filter(Boolean)
+    .map((word) => {
+      if (word.length <= 2 && word === word.toUpperCase()) return word;
+      return word.charAt(0).toUpperCase() + word.slice(1);
+    })
+    .join(' ');
+
+  return formatted.slice(0, 300);
+}
+
+/**
+ * Returns explicit featuredImageAlt when present, otherwise automatically derives
+ * a readable name from featuredImage URL/filename (falling back to post title).
+ */
+export function resolveFeaturedImageAlt(
+  explicitAlt?: string | null,
+  imageUrl?: string | null,
+  fallbackTitle = ''
+): string {
+  const trimmedAlt = (explicitAlt || '').trim();
+  if (trimmedAlt) return trimmedAlt;
+  return deriveImageAltFromUrl(imageUrl, fallbackTitle);
+}
+
 export function applySeoMeta(opts: SeoMetaOptions) {
   document.title = opts.title;
   const cleanDescription = (opts.description || '').replace(/\s+/g, ' ').trim();

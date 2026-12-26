@@ -20,9 +20,7 @@ import {
 import {
   deleteActivityLogById,
   deleteActivityLogsBatch,
-  EXAMPLE_PACK_IDS,
   initializeStarterCatalogInFirestore,
-  seedExampleContentInFirestore,
 } from '../../lib/cmsService';
 import type {
   ActivityLog,
@@ -144,8 +142,6 @@ export function AdminDashboardView({
 }: AdminDashboardViewProps) {
   const [seeding, setSeeding] = useState(false);
   const [seedDone, setSeedDone] = useState(false);
-  const [addingExamples, setAddingExamples] = useState(false);
-  const [exampleNotice, setExampleNotice] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [clearingLogs, setClearingLogs] = useState(false);
   const [confirmClearLogs, setConfirmClearLogs] = useState(false);
@@ -163,10 +159,6 @@ export function AdminDashboardView({
   const missingMetaCount = articles.filter(
     (a) => a.status === 'published' && (!a.metaDescription || a.metaDescription.trim().length < 20)
   ).length;
-
-  const hasMissingExamples =
-    EXAMPLE_PACK_IDS.products.some((id) => !products.some((p) => p.id === id)) ||
-    EXAMPLE_PACK_IDS.articles.some((id) => !articles.some((a) => a.id === id));
 
   const nextScheduled = useMemo(() => {
     if (scheduledArticles.length === 0) return null;
@@ -278,27 +270,6 @@ export function AdminDashboardView({
       setError(err instanceof Error ? err.message : 'Unable to sync starter catalog.');
     } finally {
       setSeeding(false);
-    }
-  };
-
-  const handleAddExampleContent = async () => {
-    setAddingExamples(true);
-    setError(null);
-    setExampleNotice(null);
-    try {
-      const { addedProducts, addedArticles } = await seedExampleContentInFirestore();
-      if (addedProducts === 0 && addedArticles === 0) {
-        setExampleNotice('All example products, reviews, and blog posts are already in your library.');
-      } else {
-        setExampleNotice(
-          `Added ${addedProducts} example ${addedProducts === 1 ? 'product' : 'products'} and ${addedArticles} example ${addedArticles === 1 ? 'post' : 'posts'} to your library.`
-        );
-      }
-      await onRefresh();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to add example content.');
-    } finally {
-      setAddingExamples(false);
     }
   };
 
@@ -510,17 +481,6 @@ export function AdminDashboardView({
         </div>
       )}
 
-      {exampleNotice && (
-        <div className="p-3.5 bg-[#F2F7F3] border border-[#D3E3D6] rounded-xl text-xs text-[#2F5B3A] flex flex-wrap items-center justify-between gap-3">
-          <span>{exampleNotice}</span>
-          <div className="flex flex-wrap items-center gap-3 font-medium">
-            <Link to="/" className="underline hover:text-[#1D3E25]">View Home</Link>
-            <Link to="/reviews" className="underline hover:text-[#1D3E25]">View Reviews</Link>
-            <Link to="/blog" className="underline hover:text-[#1D3E25]">View Blog</Link>
-          </div>
-        </div>
-      )}
-
       {!fromFirestore && role === 'super_admin' && !seedDone && (
         <div className="bg-[#F4E8E5]/70 border border-[#E2C9C2] rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
@@ -539,28 +499,6 @@ export function AdminDashboardView({
           >
             <Database className="w-3.5 h-3.5" />
             <span>{seeding ? 'Syncing...' : 'Initialize Starter Catalog'}</span>
-          </button>
-        </div>
-      )}
-
-      {fromFirestore && (role === 'super_admin' || role === 'editor') && hasMissingExamples && (
-        <div className="bg-[#F8F3EE] border border-[#E4D7CA] rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <p className="text-sm font-medium text-[#34312F]">
-              Add Example Products, Reviews &amp; Blog Posts
-            </p>
-            <p className="text-xs text-[#5E5751] mt-1">
-              Adds 2 example products, 2 product reviews, and 3 blog posts into your library without overwriting any existing content.
-            </p>
-          </div>
-          <button
-            type="button"
-            disabled={addingExamples}
-            onClick={handleAddExampleContent}
-            className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#34312F] text-white text-xs font-medium rounded-lg hover:bg-[#4B4643] disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Database className="w-3.5 h-3.5" />
-            <span>{addingExamples ? 'Adding...' : 'Add Example Content'}</span>
           </button>
         </div>
       )}

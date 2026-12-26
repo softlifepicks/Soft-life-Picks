@@ -57,7 +57,7 @@ import {
 } from '../../lib/imageFormats';
 import { uploadImageFile } from '../../lib/mediaUpload';
 import { sanitizeEditorialHtml } from '../../lib/sanitizeHtml';
-import { getArticleUrl, slugify } from '../../lib/seo';
+import { deriveImageAltFromUrl, getArticleUrl, resolveFeaturedImageAlt, slugify } from '../../lib/seo';
 import { smoothScrollToTop } from '../../lib/smoothScroll';
 import { ReadingTimeBadge } from '../../components/ReadingTimeBadge';
 import type {
@@ -495,12 +495,13 @@ export function AdminArticlesView({
     setUploadingFeatured(true);
     try {
       const result = await uploadImageFile(file);
+      const derivedFromName = deriveImageAltFromUrl(file.name || result.filename, editing.title);
       await saveMediaItem(
         {
           id: makeId('media'),
           filename: result.filename || file.name,
           url: result.url,
-          altText: editing.featuredImageAlt || editing.title || file.name,
+          altText: editing.featuredImageAlt || derivedFromName || file.name,
           mimeType: result.mimeType || inferImageMimeType(result.filename || file.name, file.type),
           sizeBytes: result.sizeBytes || file.size,
           uploadedBy: auth.currentUser.uid,
@@ -511,7 +512,9 @@ export function AdminArticlesView({
       updateEditing((prev) => ({
         ...prev,
         featuredImage: result.url!,
-        featuredImageAlt: prev.featuredImageAlt || prev.title,
+        featuredImageAlt:
+          prev.featuredImageAlt?.trim() ||
+          deriveImageAltFromUrl(file.name || result.filename || result.url, prev.title),
       }));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to upload featured image.');
@@ -1676,7 +1679,7 @@ export function AdminArticlesView({
                   {editing.featuredImage ? (
                     <EditorialImage
                       src={editing.featuredImage}
-                      alt={editing.featuredImageAlt || editing.title}
+                      alt={resolveFeaturedImageAlt(editing.featuredImageAlt, editing.featuredImage, editing.title)}
                       fallbackTitle={editing.title || 'Featured image'}
                       className="w-full h-full object-cover"
                     />
@@ -1727,7 +1730,10 @@ export function AdminArticlesView({
                   onChange={(e) =>
                     updateEditing((prev) => ({ ...prev, featuredImageAlt: e.target.value }))
                   }
-                  placeholder="Featured image alt text (accessibility)"
+                  placeholder={
+                    deriveImageAltFromUrl(editing.featuredImage) ||
+                    'Featured image alt text (auto-uses image name if blank)'
+                  }
                   className="w-full px-3.5 py-1.5 border border-[#E6DCD4] rounded-full text-xs text-[#34312F] focus:outline-none focus:border-[#A56572]"
                 />
 
@@ -1740,7 +1746,10 @@ export function AdminArticlesView({
                         updateEditing((prev) => ({
                           ...prev,
                           featuredImage: picked.url,
-                          featuredImageAlt: prev.featuredImageAlt || picked.altText,
+                          featuredImageAlt:
+                            prev.featuredImageAlt?.trim() ||
+                            picked.altText?.trim() ||
+                            deriveImageAltFromUrl(picked.filename || picked.url, prev.title),
                         }));
                       }
                     }}
@@ -2475,7 +2484,7 @@ export function AdminArticlesView({
                   <div className="aspect-[16/10] rounded-xl overflow-hidden bg-[#F5EFEA] mb-6">
                     <EditorialImage
                       src={editing.featuredImage}
-                      alt={editing.featuredImageAlt || editing.title}
+                      alt={resolveFeaturedImageAlt(editing.featuredImageAlt, editing.featuredImage, editing.title)}
                       fallbackTitle={editing.title}
                       className="w-full h-full object-cover"
                     />

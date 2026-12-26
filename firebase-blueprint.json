@@ -463,6 +463,47 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "campaignId", "placement", "impressions", "clicks", "updatedAt"]
+    },
+    "SeoAuditSnapshot": {
+      "title": "SeoAuditSnapshot",
+      "description": "Immutable historical SEO health audit grade and sub-score snapshots for trend tracking.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "grade": { "type": "string", "enum": ["A+", "A", "A-", "B+", "B", "B-", "C+", "C", "C-", "D", "F"] },
+        "gradeScore": { "type": "number" },
+        "auditScore": { "type": "number" },
+        "linksScore": { "type": "number" },
+        "metaScore": { "type": "number" },
+        "keywordScore": { "type": "number" },
+        "brokenLinks": { "type": "number" },
+        "missingMeta": { "type": "number" },
+        "altCoveragePct": { "type": "number" },
+        "errorCount": { "type": "number" },
+        "warningCount": { "type": "number" },
+        "checkedArticles": { "type": "number" },
+        "source": { "type": "string", "enum": ["auto", "manual", "autofix"] },
+        "recordedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "grade",
+        "gradeScore",
+        "auditScore",
+        "linksScore",
+        "metaScore",
+        "keywordScore",
+        "brokenLinks",
+        "missingMeta",
+        "altCoveragePct",
+        "errorCount",
+        "warningCount",
+        "checkedArticles",
+        "source",
+        "recordedBy",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -557,6 +598,10 @@
     "/adPlacementStats/{statId}": {
       "schema": { "$ref": "#/entities/AdPlacementStat" },
       "description": "Aggregate campaign impressions and clicks per placement slot."
+    },
+    "/seoAuditSnapshots/{snapshotId}": {
+      "schema": { "$ref": "#/entities/SeoAuditSnapshot" },
+      "description": "Immutable historical SEO grade snapshots for trend chart tracking."
     }
   }
 }

@@ -57,8 +57,26 @@ export default defineConfig(() => {
             if (id.includes('recharts') || id.includes('d3-')) {
               return 'charts-vendor';
             }
+            if (
+              id.includes('@firebase/util') ||
+              id.includes('@firebase/component') ||
+              id.includes('@firebase/logger') ||
+              id.includes('@firebase/app') ||
+              id.includes('firebase/app')
+            ) {
+              return 'firebase-core';
+            }
+            if (id.includes('@firebase/firestore') || id.includes('firebase/firestore')) {
+              return 'firebase-firestore';
+            }
+            if (id.includes('@firebase/auth') || id.includes('firebase/auth')) {
+              return 'firebase-auth';
+            }
+            if (id.includes('@firebase/storage') || id.includes('firebase/storage')) {
+              return 'firebase-storage';
+            }
             if (id.includes('firebase')) {
-              return 'firebase-vendor';
+              return 'firebase-core';
             }
             if (id.includes('react-router') || id.includes('/react/') || id.includes('/react-dom/')) {
               return 'react-vendor';

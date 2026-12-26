@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import { ArrowRight, BookOpen, Calendar, FileText, Globe, MapPin } from 'lucide-react';
 import type { DirectoryAuthor } from '../lib/authors';
-import { getArticleUrl } from '../lib/seo';
+import { getArticleUrl, resolveFeaturedImageAlt } from '../lib/seo';
 import { EditorialImage } from './EditorialImage';
 
 function countRecentPosts(articles: DirectoryAuthor['articles'], days = 30): number {
@@ -274,7 +274,7 @@ export function AuthorProfileCard({
                   <div className="w-12 h-12 rounded-lg overflow-hidden bg-[#F2EAE2] shrink-0">
                     <EditorialImage
                       src={art.featuredImage}
-                      alt={art.featuredImageAlt || art.title}
+                      alt={resolveFeaturedImageAlt(art.featuredImageAlt, art.featuredImage, art.title)}
                       fallbackTitle={art.title}
                       className="w-full h-full object-cover"
                     />

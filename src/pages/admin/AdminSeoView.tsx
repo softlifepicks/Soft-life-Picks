@@ -7,12 +7,24 @@ import {
   saveRedirectRule,
   saveSiteSetting,
 } from '../../lib/cmsService';
-import type { Article, GlobalSettingsData, RedirectRule } from '../../types/cms';
+import type {
+  Article,
+  Category,
+  GlobalSettingsData,
+  Product,
+  PublicAuthor,
+  RedirectRule,
+} from '../../types/cms';
 import { ConfirmDialog } from '../../components/admin/ConfirmDialog';
+import { SeoHealthAuditCard } from '../../components/admin/SeoHealthAuditCard';
+import { SitemapViewerCard } from '../../components/admin/SitemapViewerCard';
 
 interface AdminSeoViewProps {
   globalSettings: GlobalSettingsData;
   articles: Article[];
+  categories?: Category[];
+  products?: Product[];
+  authors?: PublicAuthor[];
   canEditGlobal: boolean;
   onEditArticle: (articleId?: string) => void;
   onRefresh: () => Promise<void>;
@@ -21,6 +33,9 @@ interface AdminSeoViewProps {
 export function AdminSeoView({
   globalSettings,
   articles,
+  categories = [],
+  products = [],
+  authors = [],
   canEditGlobal,
   onEditArticle,
   onRefresh,
@@ -430,6 +445,22 @@ export function AdminSeoView({
           </table>
         </div>
       </section>
+
+      {/* SEO Health Check Audit */}
+      <SeoHealthAuditCard
+        globalSettings={form}
+        articles={articles}
+        categories={categories}
+        products={products}
+        authors={authors}
+        redirects={redirects}
+        canEditGlobal={canEditGlobal}
+        onEditArticle={onEditArticle}
+        onRefresh={onRefresh}
+      />
+
+      {/* Live XML Sitemap Viewer */}
+      <SitemapViewerCard articles={articles} />
 
       {/* Article SEO Audit */}
       <div className="bg-white border border-[#EAE1D8] rounded-xl overflow-x-auto">

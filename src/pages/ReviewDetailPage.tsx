@@ -16,6 +16,7 @@ import {
   getReadingTimeStats,
   isSafeHttpUrl,
   resolveAbsoluteUrl,
+  resolveFeaturedImageAlt,
   slugify,
 } from '../lib/seo';
 import { sanitizeEditorialHtml } from '../lib/sanitizeHtml';
@@ -1056,7 +1057,7 @@ export function ReviewDetailPage() {
                 <div key={activePhotoIdx} className="w-full h-full modal-backdrop-transition">
                   <EditorialImage
                     src={activeMainImage}
-                    alt={article.featuredImageAlt || productDisplayName}
+                    alt={resolveFeaturedImageAlt(article.featuredImageAlt, activeMainImage, productDisplayName)}
                     eager
                     fallbackTitle={productDisplayName}
                     className="w-full h-full object-cover matte-img-zoom"
@@ -1266,7 +1267,7 @@ export function ReviewDetailPage() {
             <div className="rounded-xl overflow-hidden border border-[#EAE1D6] bg-[#F2EAE2] matte-shadow-xs">
               <EditorialImage
                 src={activeMainImage}
-                alt={article.featuredImageAlt || article.title}
+                alt={resolveFeaturedImageAlt(article.featuredImageAlt, activeMainImage, article.title)}
                 eager
                 fallbackTitle={article.title}
                 className="w-full h-auto block"

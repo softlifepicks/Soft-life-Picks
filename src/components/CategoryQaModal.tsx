@@ -485,7 +485,6 @@ export function CategoryQaModal({
                 <div className="space-y-4">
                   {filteredItems.map((item) => {
                     const buyUrl = item.product?.amazonUrl || item.article.amazonUrl;
-                    const priceLabel = item.product?.price;
                     return (
                       <article
                         key={item.id}
@@ -565,7 +564,7 @@ export function CategoryQaModal({
                               onClick={() => handleAffiliateClick(item, buyUrl)}
                               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#F4ECE7] hover:bg-[#A56572] text-[#34312F] hover:text-white text-[11px] font-medium transition-colors cursor-pointer shrink-0"
                             >
-                              <span>{priceLabel ? `Check Price (${priceLabel})` : 'Check Price'}</span>
+                              <span>Visit Store</span>
                               <ExternalLink className="h-3 w-3" />
                             </button>
                           )}

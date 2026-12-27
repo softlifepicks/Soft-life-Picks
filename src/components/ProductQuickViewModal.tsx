@@ -307,7 +307,7 @@ export function ProductQuickViewModal() {
                     articleId={linkedArticle?.id}
                     articleSlug={product.relatedArticleSlug}
                     source="quickview-cta"
-                    label="Check Price"
+                    label="Visit Store"
                   />
                 ) : hasStorefrontUrl ? (
                   <a

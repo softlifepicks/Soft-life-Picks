@@ -1,5 +1,25 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { ArrowRight, ExternalLink, Pencil, Plus, Trash2, X } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Activity,
+  AlertTriangle,
+  ArrowRight,
+  Code2,
+  ExternalLink,
+  Eye,
+  FileSearch,
+  GitBranch,
+  Layers,
+  Link2,
+  Pencil,
+  Plus,
+  Search,
+  Settings2,
+  Sparkles,
+  Table2,
+  Target,
+  Trash2,
+  X,
+} from 'lucide-react';
 import {
   deleteRedirectRuleById,
   fetchRedirects,
@@ -7,6 +27,12 @@ import {
   saveRedirectRule,
   saveSiteSetting,
 } from '../../lib/cmsService';
+import {
+  analyzeRedirectHealth,
+  detectKeywordCannibalization,
+  scoreArticleQuickSeo,
+} from '../../lib/seoAdvancedTools';
+import { analyzeInternalLinkOpportunities } from '../../lib/seoInternalLinker';
 import type {
   Article,
   Category,
@@ -18,6 +44,15 @@ import type {
 import { ConfirmDialog } from '../../components/admin/ConfirmDialog';
 import { SeoHealthAuditCard } from '../../components/admin/SeoHealthAuditCard';
 import { SitemapViewerCard } from '../../components/admin/SitemapViewerCard';
+import { SeoSerpSocialLab } from '../../components/admin/SeoSerpSocialLab';
+import { SeoCannibalizationCard } from '../../components/admin/SeoCannibalizationCard';
+import { SeoSchemaValidatorCard } from '../../components/admin/SeoSchemaValidatorCard';
+import { SeoArticleQuickEditModal } from '../../components/admin/SeoArticleQuickEditModal';
+import { SeoKeywordResearchTool } from '../../components/admin/SeoKeywordResearchTool';
+import { SeoAiContentGraderCard } from '../../components/admin/SeoAiContentGraderCard';
+import { SeoInternalLinkTool } from '../../components/admin/SeoInternalLinkTool';
+import { SeoMetaValidatorCard, validateArticleMeta } from '../../components/admin/SeoMetaValidatorCard';
+import { SitemapGeneratorSubmitterCard } from '../../components/admin/SitemapGeneratorSubmitterCard';
 
 interface AdminSeoViewProps {
   globalSettings: GlobalSettingsData;
@@ -30,6 +65,9 @@ interface AdminSeoViewProps {
   onRefresh: () => Promise<void>;
 }
 
+type SeoTab = 'overview' | 'ai-grader' | 'links' | 'meta-validator' | 'serp' | 'research' | 'keywords' | 'schema' | 'redirects' | 'matrix';
+type MatrixFilter = 'all' | 'needs-work' | 'missing-meta' | 'missing-alt' | 'noindex' | 'conflicts';
+
 export function AdminSeoView({
   globalSettings,
   articles,
@@ -40,6 +78,7 @@ export function AdminSeoView({
   onEditArticle,
   onRefresh,
 }: AdminSeoViewProps) {
+  const [activeTab, setActiveTab] = useState<SeoTab>('overview');
   const [form, setForm] = useState<GlobalSettingsData>(globalSettings);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -47,6 +86,7 @@ export function AdminSeoView({
 
   // Redirect Manager state
   const [redirects, setRedirects] = useState<RedirectRule[]>([]);
+  const [redirectSearch, setRedirectSearch] = useState('');
   const [editingRule, setEditingRule] = useState<RedirectRule | null>(null);
   const [isNewRule, setIsNewRule] = useState(false);
   const [savingRule, setSavingRule] = useState(false);
@@ -54,6 +94,11 @@ export function AdminSeoView({
   const [ruleNotice, setRuleNotice] = useState<string | null>(null);
   const [pendingDeleteRule, setPendingDeleteRule] = useState<RedirectRule | null>(null);
   const [deletingRule, setDeletingRule] = useState(false);
+
+  // Article SEO Matrix state
+  const [matrixSearch, setMatrixSearch] = useState('');
+  const [matrixFilter, setMatrixFilter] = useState<MatrixFilter>('all');
+  const [quickEditArticle, setQuickEditArticle] = useState<Article | null>(null);
 
   const loadRedirects = useCallback(async () => {
     const list = await fetchRedirects();
@@ -67,6 +112,85 @@ export function AdminSeoView({
   useEffect(() => {
     loadRedirects();
   }, [loadRedirects]);
+
+  const cannibalization = useMemo(
+    () => detectKeywordCannibalization(articles),
+    [articles]
+  );
+
+  const redirectIssues = useMemo(
+    () => analyzeRedirectHealth(redirects),
+    [redirects]
+  );
+
+  const internalLinkAnalysis = useMemo(
+    () => analyzeInternalLinkOpportunities(articles),
+    [articles]
+  );
+
+  const metaIssueCount = useMemo(() => {
+    const published = articles.filter((a) => a.status === 'published');
+    const counts = new Map<string, number>();
+    for (const art of published) {
+      const d = (art.metaDescription || '').trim().toLowerCase();
+      if (d) counts.set(d, (counts.get(d) || 0) + 1);
+    }
+    const dups = new Set([...counts.entries()].filter(([, c]) => c > 1).map(([k]) => k));
+    return published.filter((art) => !validateArticleMeta(art, dups).isPassing).length;
+  }, [articles]);
+
+  const redirectIssueByRuleId = useMemo(() => {
+    const map = new Map<string, { severity: 'error' | 'warning'; message: string }>();
+    for (const issue of redirectIssues) {
+      if (!map.has(issue.ruleId) || issue.severity === 'error') {
+        map.set(issue.ruleId, issue);
+      }
+    }
+    return map;
+  }, [redirectIssues]);
+
+  const articleScores = useMemo(
+    () =>
+      articles.map((art) => ({
+        article: art,
+        metrics: scoreArticleQuickSeo(art),
+        isConflicting: cannibalization.conflictingArticleIds.has(art.id),
+      })),
+    [articles, cannibalization.conflictingArticleIds]
+  );
+
+  const needsWorkCount = useMemo(
+    () => articleScores.filter((x) => x.metrics.score < 75).length,
+    [articleScores]
+  );
+
+  const filteredMatrixRows = useMemo(() => {
+    const q = matrixSearch.trim().toLowerCase();
+    return articleScores
+      .filter(({ article, metrics, isConflicting }) => {
+        if (matrixFilter === 'needs-work' && metrics.score >= 75) return false;
+        if (matrixFilter === 'missing-meta' && metrics.hasMetaDesc) return false;
+        if (matrixFilter === 'missing-alt' && metrics.hasAltText) return false;
+        if (matrixFilter === 'noindex' && !article.noIndex) return false;
+        if (matrixFilter === 'conflicts' && !isConflicting) return false;
+        if (!q) return true;
+        return (
+          article.title.toLowerCase().includes(q) ||
+          (article.seoTitle || '').toLowerCase().includes(q) ||
+          (article.focusKeywords || '').toLowerCase().includes(q) ||
+          article.slug.toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => a.metrics.score - b.metrics.score);
+  }, [articleScores, matrixSearch, matrixFilter]);
+
+  const filteredRedirects = useMemo(() => {
+    const q = redirectSearch.trim().toLowerCase();
+    if (!q) return redirects;
+    return redirects.filter(
+      (r) => r.fromPath.toLowerCase().includes(q) || r.toPath.toLowerCase().includes(q)
+    );
+  }, [redirects, redirectSearch]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -148,22 +272,72 @@ export function AdminSeoView({
     }
   };
 
+  const tabs: Array<{
+    id: SeoTab;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    badge?: number;
+    badgeTone?: 'warn' | 'danger' | 'neutral';
+  }> = [
+    { id: 'overview', label: 'Overview & Audit', icon: Activity },
+    { id: 'ai-grader', label: 'AI Content Grader', icon: Sparkles },
+    {
+      id: 'links',
+      label: 'Internal Links',
+      icon: Link2,
+      badge: internalLinkAnalysis.orphanArticles.length || internalLinkAnalysis.totalOpportunities || undefined,
+      badgeTone: internalLinkAnalysis.orphanArticles.length > 0 ? 'danger' : 'neutral',
+    },
+    {
+      id: 'meta-validator',
+      label: 'Meta Validator',
+      icon: FileSearch,
+      badge: metaIssueCount || undefined,
+      badgeTone: metaIssueCount > 0 ? 'warn' : 'neutral',
+    },
+    { id: 'serp', label: 'SERP & Social Lab', icon: Eye },
+    { id: 'research', label: 'Keyword Research', icon: Target },
+    {
+      id: 'keywords',
+      label: 'Keywords & Conflicts',
+      icon: Layers,
+      badge: cannibalization.conflicts.length || undefined,
+      badgeTone: cannibalization.conflicts.some((c) => c.severity === 'high') ? 'danger' : 'warn',
+    },
+    { id: 'schema', label: 'Schema & Sitemap', icon: Code2 },
+    {
+      id: 'redirects',
+      label: 'Redirects & Settings',
+      icon: Settings2,
+      badge: redirectIssues.length || undefined,
+      badgeTone: redirectIssues.some((i) => i.severity === 'error') ? 'danger' : 'warn',
+    },
+    {
+      id: 'matrix',
+      label: 'All Posts Matrix',
+      icon: Table2,
+      badge: needsWorkCount || undefined,
+      badgeTone: 'neutral',
+    },
+  ];
+
   return (
-    <div className="max-w-5xl space-y-6">
+    <div className="max-w-6xl space-y-6">
+      {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="font-serif text-3xl font-semibold text-[#34312F]">SEO Settings</h1>
+          <h1 className="font-serif text-3xl font-semibold text-[#34312F]">SEO Command Center</h1>
           <p className="text-sm text-[#6B645E] mt-1">
-            Configure default meta tags, Search Console verification, URL redirects, indexing rules, and inspect sitemaps.
+            Audit site health, preview Google &amp; social snippets, resolve keyword overlaps, validate schema, and manage redirects.
           </p>
         </div>
 
-        <div className="flex items-center gap-3 text-xs">
+        <div className="flex items-center gap-2.5 text-xs shrink-0">
           <a
             href="/sitemap.xml"
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 px-4 py-2 bg-white border border-[#DFD5CA] rounded-lg text-[#34312F] hover:bg-[#F8F4F0]"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white border border-[#DFD5CA] rounded-lg text-[#34312F] hover:bg-[#F8F4F0]"
           >
             <span>sitemap.xml</span>
             <ExternalLink className="w-3.5 h-3.5" />
@@ -172,7 +346,7 @@ export function AdminSeoView({
             href="/robots.txt"
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 px-4 py-2 bg-white border border-[#DFD5CA] rounded-lg text-[#34312F] hover:bg-[#F8F4F0]"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white border border-[#DFD5CA] rounded-lg text-[#34312F] hover:bg-[#F8F4F0]"
           >
             <span>robots.txt</span>
             <ExternalLink className="w-3.5 h-3.5" />
@@ -180,340 +354,701 @@ export function AdminSeoView({
         </div>
       </div>
 
-      {canEditGlobal && (
-        <form onSubmit={handleSave} className="bg-white border border-[#EAE1D8] rounded-xl p-6 space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="font-serif text-xl font-semibold text-[#34312F]">
-              Global Search, Verification &amp; Indexing
-            </h2>
+      {/* Tab Navigation */}
+      <nav
+        aria-label="SEO tools navigation"
+        className="flex items-center gap-1 overflow-x-auto border-b border-[#EAE1D8] pb-px"
+      >
+        {tabs.map((tab) => {
+          const Icon = tab.icon;
+          const active = activeTab === tab.id;
+          return (
             <button
-              type="submit"
-              disabled={saving}
-              className="px-5 py-2 bg-[#34312F] text-white text-sm font-medium rounded-lg hover:bg-[#4B4643] disabled:opacity-60 cursor-pointer"
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs font-medium whitespace-nowrap border-b-2 transition-colors cursor-pointer ${
+                active
+                  ? 'border-[#A56572] text-[#34312F]'
+                  : 'border-transparent text-[#6B645E] hover:text-[#34312F] hover:border-[#DFD5CA]'
+              }`}
             >
-              {saving ? 'Saving...' : 'Save SEO Defaults'}
+              <Icon className={`w-3.5 h-3.5 ${active ? 'text-[#A56572]' : 'text-[#8A8078]'}`} />
+              <span>{tab.label}</span>
+              {typeof tab.badge === 'number' && tab.badge > 0 && (
+                <span
+                  className={`px-1.5 py-0.5 rounded text-[10px] font-semibold tabular-nums ${
+                    tab.badgeTone === 'danger'
+                      ? 'bg-[#FDF2F2] text-[#9E3535] border border-[#F1D5D5]'
+                      : tab.badgeTone === 'warn'
+                      ? 'bg-[#FFFBF2] text-[#6B4F1D] border border-[#EAD7B1]'
+                      : 'bg-[#F3ECE6] text-[#5E5751]'
+                  }`}
+                >
+                  {tab.badge}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* TAB: Overview & Audit */}
+      {activeTab === 'overview' && (
+        <div className="space-y-6">
+          {/* Quick Tool Jump Row */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            <button
+              type="button"
+              onClick={() => setActiveTab('links')}
+              className="text-left bg-white border border-[#EAE1D8] hover:border-[#C9A98F] rounded-xl p-4 transition-colors cursor-pointer space-y-1"
+            >
+              <div className="flex items-center justify-between text-[#A56572]">
+                <Link2 className="w-4 h-4" />
+                <span className="text-[11px] font-semibold tabular-nums text-[#6B4F1D]">
+                  {internalLinkAnalysis.totalOpportunities} suggestion{internalLinkAnalysis.totalOpportunities === 1 ? '' : 's'}
+                </span>
+              </div>
+              <p className="font-serif text-base font-semibold text-[#34312F]">Internal Links</p>
+              <p className="text-xs text-[#6B645E]">
+                One-click links to related reviews and orphan page rescue.
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('ai-grader')}
+              className="text-left bg-white border border-[#EAE1D8] hover:border-[#C9A98F] rounded-xl p-4 transition-colors cursor-pointer space-y-1"
+            >
+              <div className="flex items-center justify-between text-[#A56572]">
+                <Sparkles className="w-4 h-4" />
+                <ArrowRight className="w-3.5 h-3.5 text-[#8A8078]" />
+              </div>
+              <p className="font-serif text-base font-semibold text-[#34312F]">AI Content Grader</p>
+              <p className="text-xs text-[#6B645E]">
+                6-category AI SEO scorecard with actionable fixes and rewrites.
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('research')}
+              className="text-left bg-white border border-[#EAE1D8] hover:border-[#C9A98F] rounded-xl p-4 transition-colors cursor-pointer space-y-1"
+            >
+              <div className="flex items-center justify-between text-[#A56572]">
+                <Target className="w-4 h-4" />
+                <ArrowRight className="w-3.5 h-3.5 text-[#8A8078]" />
+              </div>
+              <p className="font-serif text-base font-semibold text-[#34312F]">Keyword Research</p>
+              <p className="text-xs text-[#6B645E]">
+                Estimate keyword difficulty, search volume, and quick-win gaps.
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('serp')}
+              className="text-left bg-white border border-[#EAE1D8] hover:border-[#C9A98F] rounded-xl p-4 transition-colors cursor-pointer space-y-1"
+            >
+              <div className="flex items-center justify-between text-[#A56572]">
+                <Eye className="w-4 h-4" />
+                <ArrowRight className="w-3.5 h-3.5 text-[#8A8078]" />
+              </div>
+              <p className="font-serif text-base font-semibold text-[#34312F]">SERP &amp; Social Lab</p>
+              <p className="text-xs text-[#6B645E]">
+                Preview Google desktop/mobile results and pixel-width limits live.
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('keywords')}
+              className="text-left bg-white border border-[#EAE1D8] hover:border-[#C9A98F] rounded-xl p-4 transition-colors cursor-pointer space-y-1"
+            >
+              <div className="flex items-center justify-between text-[#A56572]">
+                <Layers className="w-4 h-4" />
+                <span className="text-[11px] font-semibold tabular-nums text-[#6B4F1D]">
+                  {cannibalization.conflicts.length} conflict{cannibalization.conflicts.length === 1 ? '' : 's'}
+                </span>
+              </div>
+              <p className="font-serif text-base font-semibold text-[#34312F]">Keyword Conflicts</p>
+              <p className="text-xs text-[#6B645E]">
+                Spot competing posts and fill missing focus keywords fast.
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('schema')}
+              className="text-left bg-white border border-[#EAE1D8] hover:border-[#C9A98F] rounded-xl p-4 transition-colors cursor-pointer space-y-1"
+            >
+              <div className="flex items-center justify-between text-[#A56572]">
+                <Code2 className="w-4 h-4" />
+                <ArrowRight className="w-3.5 h-3.5 text-[#8A8078]" />
+              </div>
+              <p className="font-serif text-base font-semibold text-[#34312F]">Schema Validator</p>
+              <p className="text-xs text-[#6B645E]">
+                Inspect JSON-LD, Product/Review compliance, robots.txt &amp; sitemap.
+              </p>
             </button>
           </div>
 
-          {error && (
-            <div className="p-3 bg-[#FDF2F2] border border-[#F1D5D5] rounded-lg text-xs text-[#9E3535]">
-              {error}
-            </div>
-          )}
-          {saved && (
-            <div className="p-3 bg-[#F4F8F4] border border-[#D4E4D4] rounded-lg text-xs text-[#2D5F36]">
-              Global SEO defaults updated.
-            </div>
-          )}
-
-          <div>
-            <label className="block text-xs font-medium text-[#5E5751] mb-1">Default SEO Title</label>
-            <input
-              type="text"
-              value={form.seoDefaultTitle}
-              onChange={(e) => setForm((prev) => ({ ...prev, seoDefaultTitle: e.target.value }))}
-              className="w-full px-3.5 py-2 border border-[#DFD5CA] rounded-lg text-sm"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-[#5E5751] mb-1">Default Meta Description</label>
-            <textarea
-              rows={2}
-              value={form.seoDefaultDescription}
-              onChange={(e) => setForm((prev) => ({ ...prev, seoDefaultDescription: e.target.value }))}
-              className="w-full px-3.5 py-2 border border-[#DFD5CA] rounded-lg text-sm"
-            />
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-medium text-[#5E5751] mb-1">
-                Default Open Graph Image URL
-              </label>
-              <input
-                type="text"
-                value={form.seoOgImage}
-                onChange={(e) => setForm((prev) => ({ ...prev, seoOgImage: e.target.value }))}
-                className="w-full px-3.5 py-2 border border-[#DFD5CA] rounded-lg text-xs"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-[#5E5751] mb-1">
-                Google Search Console Verification Token
-              </label>
-              <input
-                type="text"
-                value={form.googleSiteVerification || ''}
-                onChange={(e) =>
-                  setForm((prev) => ({ ...prev, googleSiteVerification: e.target.value }))
-                }
-                placeholder="Paste meta content verification code..."
-                className="w-full px-3.5 py-2 border border-[#DFD5CA] rounded-lg text-xs font-mono"
-              />
-            </div>
-          </div>
-
-          <label className="flex items-center gap-2 text-sm text-[#34312F] pt-1">
-            <input
-              type="checkbox"
-              checked={form.robotsAllowIndexing}
-              onChange={(e) => setForm((prev) => ({ ...prev, robotsAllowIndexing: e.target.checked }))}
-            />
-            <span>Allow search engines to index public pages (robots.txt)</span>
-          </label>
-        </form>
+          <SeoHealthAuditCard
+            globalSettings={form}
+            articles={articles}
+            categories={categories}
+            products={products}
+            authors={authors}
+            redirects={redirects}
+            canEditGlobal={canEditGlobal}
+            onEditArticle={onEditArticle}
+            onRefresh={onRefresh}
+          />
+        </div>
       )}
 
-      {/* Redirect Manager */}
-      <section className="bg-white border border-[#EAE1D8] rounded-xl p-6 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h2 className="font-serif text-xl font-semibold text-[#34312F]">Redirect Manager</h2>
-            <p className="text-xs text-[#7B736C] mt-0.5">
-              Manage permanent (301) and temporary (302) redirects enforced across server and client routing.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={startCreateRule}
-            className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#34312F] text-white text-xs font-medium rounded-lg hover:bg-[#4B4643] cursor-pointer shrink-0"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Add Redirect</span>
-          </button>
+      {/* TAB: AI Content Grader */}
+      {activeTab === 'ai-grader' && (
+        <SeoAiContentGraderCard
+          articles={articles}
+          onRefresh={onRefresh}
+          onOpenFullEditor={(id) => onEditArticle(id)}
+        />
+      )}
+
+      {/* TAB: Internal Links */}
+      {activeTab === 'links' && (
+        <SeoInternalLinkTool
+          articles={articles}
+          onRefresh={onRefresh}
+          onOpenFullEditor={(id) => onEditArticle(id)}
+        />
+      )}
+
+      {/* TAB: Meta Validator */}
+      {activeTab === 'meta-validator' && (
+        <SeoMetaValidatorCard
+          articles={articles}
+          globalSettings={form}
+          onRefresh={onRefresh}
+          onOpenFullEditor={(id) => onEditArticle(id)}
+        />
+      )}
+
+      {/* TAB: SERP & Social Lab */}
+      {activeTab === 'serp' && (
+        <SeoSerpSocialLab
+          articles={articles}
+          globalSettings={form}
+          onRefresh={onRefresh}
+          onOpenFullEditor={(id) => onEditArticle(id)}
+        />
+      )}
+
+      {/* TAB: Keyword Research */}
+      {activeTab === 'research' && (
+        <SeoKeywordResearchTool articles={articles} onRefresh={onRefresh} />
+      )}
+
+      {/* TAB: Keywords & Conflicts */}
+      {activeTab === 'keywords' && (
+        <SeoCannibalizationCard
+          articles={articles}
+          onQuickEdit={(art) => setQuickEditArticle(art)}
+          onOpenFullEditor={(id) => onEditArticle(id)}
+        />
+      )}
+
+      {/* TAB: Schema & Sitemap */}
+      {activeTab === 'schema' && (
+        <div className="space-y-6">
+          <SeoSchemaValidatorCard
+            articles={articles}
+            products={products}
+            globalSettings={form}
+          />
+          <SitemapGeneratorSubmitterCard
+            articles={articles}
+            categories={categories}
+            products={products}
+            authors={authors}
+          />
+          <SitemapViewerCard articles={articles} />
         </div>
+      )}
 
-        {ruleError && (
-          <div className="p-3 bg-[#FDF2F2] border border-[#F1D5D5] rounded-lg text-xs text-[#9E3535]">
-            {ruleError}
-          </div>
-        )}
-        {ruleNotice && (
-          <div className="p-3 bg-[#F4F8F4] border border-[#D4E4D4] rounded-lg text-xs text-[#2D5F36]">
-            {ruleNotice}
-          </div>
-        )}
-
-        {editingRule && (
-          <form onSubmit={handleSaveRule} className="bg-[#FAF7F4] border border-[#EAE1D8] rounded-xl p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-[#34312F]">
-                {isNewRule ? 'New Redirect Rule' : 'Edit Redirect Rule'}
-              </span>
-              <button
-                type="button"
-                onClick={() => setEditingRule(null)}
-                className="p-1 text-[#7B736C] hover:text-[#34312F] cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
-              <input
-                type="text"
-                required
-                value={editingRule.fromPath}
-                onChange={(e) =>
-                  setEditingRule((prev) => (prev ? { ...prev, fromPath: e.target.value } : prev))
-                }
-                placeholder="/old-path"
-                className="sm:col-span-4 px-3 py-2 bg-white border border-[#DFD5CA] rounded-lg text-xs font-mono"
-              />
-              <input
-                type="text"
-                required
-                value={editingRule.toPath}
-                onChange={(e) =>
-                  setEditingRule((prev) => (prev ? { ...prev, toPath: e.target.value } : prev))
-                }
-                placeholder="/new-destination or https://..."
-                className="sm:col-span-5 px-3 py-2 bg-white border border-[#DFD5CA] rounded-lg text-xs font-mono"
-              />
-              <select
-                value={editingRule.statusCode}
-                onChange={(e) =>
-                  setEditingRule((prev) =>
-                    prev
-                      ? { ...prev, statusCode: Number(e.target.value) === 302 ? 302 : 301 }
-                      : prev
-                  )
-                }
-                className="sm:col-span-3 px-3 py-2 bg-white border border-[#DFD5CA] rounded-lg text-xs"
-              >
-                <option value={301}>301 Permanent</option>
-                <option value={302}>302 Temporary</option>
-              </select>
-            </div>
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <label className="flex items-center gap-2 text-xs text-[#34312F]">
-                <input
-                  type="checkbox"
-                  checked={editingRule.active}
-                  onChange={(e) =>
-                    setEditingRule((prev) =>
-                      prev ? { ...prev, active: e.target.checked } : prev
-                    )
-                  }
-                />
-                <span>Active rule</span>
-              </label>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setEditingRule(null)}
-                  className="px-3.5 py-1.5 border border-[#DFD5CA] bg-white rounded-lg text-xs cursor-pointer"
-                >
-                  Cancel
-                </button>
+      {/* TAB: Redirects & Settings */}
+      {activeTab === 'redirects' && (
+        <div className="space-y-6">
+          {canEditGlobal && (
+            <form
+              onSubmit={handleSave}
+              className="bg-white border border-[#EAE1D8] rounded-xl p-6 space-y-4"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="font-serif text-xl font-semibold text-[#34312F]">
+                  Global Search, Verification &amp; Indexing
+                </h2>
                 <button
                   type="submit"
-                  disabled={savingRule}
-                  className="px-4 py-1.5 bg-[#34312F] text-white rounded-lg text-xs font-medium hover:bg-[#4B4643] disabled:opacity-60 cursor-pointer"
+                  disabled={saving}
+                  className="px-5 py-2 bg-[#34312F] text-white text-sm font-medium rounded-lg hover:bg-[#4B4643] disabled:opacity-60 cursor-pointer"
                 >
-                  {savingRule ? 'Saving...' : 'Save Redirect'}
+                  {saving ? 'Saving...' : 'Save SEO Defaults'}
+                </button>
+              </div>
+
+              {error && (
+                <div className="p-3 bg-[#FDF2F2] border border-[#F1D5D5] rounded-lg text-xs text-[#9E3535]">
+                  {error}
+                </div>
+              )}
+              {saved && (
+                <div className="p-3 bg-[#F4F8F4] border border-[#D4E4D4] rounded-lg text-xs text-[#2D5F36]">
+                  Global SEO defaults updated.
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-medium text-[#5E5751] mb-1">
+                  Default SEO Title
+                </label>
+                <input
+                  type="text"
+                  value={form.seoDefaultTitle}
+                  onChange={(e) =>
+                    setForm((prev) => ({ ...prev, seoDefaultTitle: e.target.value }))
+                  }
+                  className="w-full px-3.5 py-2 border border-[#DFD5CA] rounded-lg text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#5E5751] mb-1">
+                  Default Meta Description
+                </label>
+                <textarea
+                  rows={2}
+                  value={form.seoDefaultDescription}
+                  onChange={(e) =>
+                    setForm((prev) => ({ ...prev, seoDefaultDescription: e.target.value }))
+                  }
+                  className="w-full px-3.5 py-2 border border-[#DFD5CA] rounded-lg text-sm"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-[#5E5751] mb-1">
+                    Default Open Graph Image URL
+                  </label>
+                  <input
+                    type="text"
+                    value={form.seoOgImage}
+                    onChange={(e) =>
+                      setForm((prev) => ({ ...prev, seoOgImage: e.target.value }))
+                    }
+                    className="w-full px-3.5 py-2 border border-[#DFD5CA] rounded-lg text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#5E5751] mb-1">
+                    Google Search Console Verification Token
+                  </label>
+                  <input
+                    type="text"
+                    value={form.googleSiteVerification || ''}
+                    onChange={(e) =>
+                      setForm((prev) => ({ ...prev, googleSiteVerification: e.target.value }))
+                    }
+                    placeholder="Paste meta content verification code..."
+                    className="w-full px-3.5 py-2 border border-[#DFD5CA] rounded-lg text-xs font-mono"
+                  />
+                </div>
+              </div>
+
+              <label className="flex items-center gap-2 text-sm text-[#34312F] pt-1">
+                <input
+                  type="checkbox"
+                  checked={form.robotsAllowIndexing}
+                  onChange={(e) =>
+                    setForm((prev) => ({ ...prev, robotsAllowIndexing: e.target.checked }))
+                  }
+                />
+                <span>Allow search engines to index public pages (robots.txt)</span>
+              </label>
+            </form>
+          )}
+
+          {/* Enhanced Redirect Manager */}
+          <section className="bg-white border border-[#EAE1D8] rounded-xl p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <GitBranch className="w-4 h-4 text-[#A56572]" />
+                  <h2 className="font-serif text-xl font-semibold text-[#34312F]">
+                    Redirect Manager
+                  </h2>
+                </div>
+                <p className="text-xs text-[#7B736C] mt-0.5">
+                  Manage permanent (301) and temporary (302) redirects with automatic loop and chain detection.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-[#8A8078] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={redirectSearch}
+                    onChange={(e) => setRedirectSearch(e.target.value)}
+                    placeholder="Search paths..."
+                    className="pl-8 pr-3 py-2 bg-[#FAF7F4] border border-[#DFD5CA] rounded-lg text-xs"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={startCreateRule}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#34312F] text-white text-xs font-medium rounded-lg hover:bg-[#4B4643] cursor-pointer shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add Redirect</span>
                 </button>
               </div>
             </div>
-          </form>
-        )}
 
-        <div className="border border-[#EAE1D8] rounded-xl overflow-x-auto">
-          <table className="w-full text-xs">
-            <thead className="bg-[#FAF7F4] border-b border-[#EAE1D8] uppercase tracking-wider text-[#7B736C]">
-              <tr>
-                <th className="text-left px-4 py-2.5 font-medium">From</th>
-                <th className="text-left px-4 py-2.5 font-medium">To</th>
-                <th className="text-left px-4 py-2.5 font-medium">Type</th>
-                <th className="text-left px-4 py-2.5 font-medium">Status</th>
-                <th className="text-right px-4 py-2.5 font-medium">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#F3ECE6]">
-              {redirects.map((rule) => (
-                <tr key={rule.id} className="hover:bg-[#FAF7F4]/60">
-                  <td className="px-4 py-2.5 font-mono text-[#34312F]">{rule.fromPath}</td>
-                  <td className="px-4 py-2.5 font-mono text-[#5E5751]">
-                    <span className="inline-flex items-center gap-1.5">
-                      <ArrowRight className="w-3 h-3 text-[#A56572]" />
-                      {rule.toPath}
-                    </span>
-                  </td>
-                  <td className="px-4 py-2.5 tabular-nums font-medium">{rule.statusCode}</td>
-                  <td className="px-4 py-2.5">
-                    <button
-                      type="button"
-                      onClick={() => handleToggleRule(rule)}
-                      className={`font-medium cursor-pointer ${
-                        rule.active ? 'text-emerald-800' : 'text-[#8A8078]'
-                      }`}
-                    >
-                      {rule.active ? 'Active' : 'Paused'}
-                    </button>
-                  </td>
-                  <td className="px-4 py-2.5 text-right space-x-3 whitespace-nowrap">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingRule({ ...rule });
-                        setIsNewRule(false);
-                        setRuleError(null);
-                      }}
-                      className="text-[#34312F] hover:underline cursor-pointer"
-                    >
-                      Edit
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setPendingDeleteRule(rule)}
-                      aria-label={`Delete redirect ${rule.fromPath}`}
-                      className="text-red-700 hover:underline inline-flex items-center cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </td>
-                </tr>
-              ))}
-              {redirects.length === 0 && (
-                <tr>
-                  <td colSpan={5} className="px-4 py-6 text-center text-[#7B736C]">
-                    No redirect rules configured yet.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </section>
+            {redirectIssues.length > 0 && (
+              <div className="p-3.5 bg-[#FFFBF2] border border-[#EAD7B1] rounded-xl text-xs text-[#6B4F1D] space-y-1">
+                <p className="font-semibold flex items-center gap-1.5">
+                  <AlertTriangle className="w-4 h-4 text-[#9E3535]" />
+                  <span>{redirectIssues.length} redirect health issue(s) detected</span>
+                </p>
+                <ul className="list-disc pl-5 space-y-0.5">
+                  {redirectIssues.slice(0, 4).map((iss, idx) => (
+                    <li key={`${iss.ruleId}-${idx}`}>{iss.message}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
 
-      {/* SEO Health Check Audit */}
-      <SeoHealthAuditCard
-        globalSettings={form}
-        articles={articles}
-        categories={categories}
-        products={products}
-        authors={authors}
-        redirects={redirects}
-        canEditGlobal={canEditGlobal}
-        onEditArticle={onEditArticle}
-        onRefresh={onRefresh}
-      />
+            {ruleError && (
+              <div className="p-3 bg-[#FDF2F2] border border-[#F1D5D5] rounded-lg text-xs text-[#9E3535]">
+                {ruleError}
+              </div>
+            )}
+            {ruleNotice && (
+              <div className="p-3 bg-[#F4F8F4] border border-[#D4E4D4] rounded-lg text-xs text-[#2D5F36]">
+                {ruleNotice}
+              </div>
+            )}
 
-      {/* Live XML Sitemap Viewer */}
-      <SitemapViewerCard articles={articles} />
-
-      {/* Article SEO Audit */}
-      <div className="bg-white border border-[#EAE1D8] rounded-xl overflow-x-auto">
-        <div className="px-6 py-4 border-b border-[#EFE8E1] flex items-center justify-between">
-          <h2 className="font-serif text-xl font-semibold text-[#34312F]">Article SEO Audit</h2>
-          <button
-            type="button"
-            onClick={() => onEditArticle()}
-            className="text-xs font-medium text-[#8C6A50] hover:underline cursor-pointer"
-          >
-            All Posts
-          </button>
-        </div>
-        <table className="w-full text-sm">
-          <thead className="bg-[#FAF7F4] border-b border-[#EAE1D8] text-xs uppercase tracking-wider text-[#7B736C]">
-            <tr>
-              <th className="text-left px-5 py-3 font-medium">Article</th>
-              <th className="text-left px-4 py-3 font-medium">SEO Title</th>
-              <th className="text-left px-4 py-3 font-medium">Focus Keywords</th>
-              <th className="text-left px-4 py-3 font-medium">Indexing</th>
-              <th className="text-right px-5 py-3 font-medium">Edit</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-[#F3ECE6]">
-            {articles.map((art) => (
-              <tr key={art.id} className="hover:bg-[#FAF7F4]/60">
-                <td className="px-5 py-3 text-xs font-medium text-[#34312F] max-w-xs truncate">
-                  {art.title}
-                </td>
-                <td className="px-4 py-3 text-xs text-[#5E5751] max-w-xs truncate">
-                  {art.seoTitle || 'Using article title'}
-                </td>
-                <td className="px-4 py-3 text-xs text-[#7B736C] max-w-xs truncate">
-                  {art.focusKeywords || '—'}
-                </td>
-                <td className="px-4 py-3 text-xs">
-                  {art.noIndex ? 'noindex' : 'Indexable'}
-                </td>
-                <td className="px-5 py-3 text-right">
+            {editingRule && (
+              <form
+                onSubmit={handleSaveRule}
+                className="bg-[#FAF7F4] border border-[#EAE1D8] rounded-xl p-4 space-y-3"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-[#34312F]">
+                    {isNewRule ? 'New Redirect Rule' : 'Edit Redirect Rule'}
+                  </span>
                   <button
                     type="button"
-                    onClick={() => onEditArticle(art.id)}
-                    className="inline-flex items-center gap-1 text-xs font-medium text-[#8C6A50] hover:underline cursor-pointer"
+                    onClick={() => setEditingRule(null)}
+                    className="p-1 text-[#7B736C] hover:text-[#34312F] cursor-pointer"
                   >
-                    <Pencil className="w-3 h-3" />
-                    <span>Edit SEO</span>
+                    <X className="w-4 h-4" />
                   </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
+                  <input
+                    type="text"
+                    required
+                    value={editingRule.fromPath}
+                    onChange={(e) =>
+                      setEditingRule((prev) =>
+                        prev ? { ...prev, fromPath: e.target.value } : prev
+                      )
+                    }
+                    placeholder="/old-path"
+                    className="sm:col-span-4 px-3 py-2 bg-white border border-[#DFD5CA] rounded-lg text-xs font-mono"
+                  />
+                  <input
+                    type="text"
+                    required
+                    value={editingRule.toPath}
+                    onChange={(e) =>
+                      setEditingRule((prev) =>
+                        prev ? { ...prev, toPath: e.target.value } : prev
+                      )
+                    }
+                    placeholder="/new-destination or https://..."
+                    className="sm:col-span-5 px-3 py-2 bg-white border border-[#DFD5CA] rounded-lg text-xs font-mono"
+                  />
+                  <select
+                    value={editingRule.statusCode}
+                    onChange={(e) =>
+                      setEditingRule((prev) =>
+                        prev
+                          ? { ...prev, statusCode: Number(e.target.value) === 302 ? 302 : 301 }
+                          : prev
+                      )
+                    }
+                    className="sm:col-span-3 px-3 py-2 bg-white border border-[#DFD5CA] rounded-lg text-xs"
+                  >
+                    <option value={301}>301 Permanent</option>
+                    <option value={302}>302 Temporary</option>
+                  </select>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <label className="flex items-center gap-2 text-xs text-[#34312F]">
+                    <input
+                      type="checkbox"
+                      checked={editingRule.active}
+                      onChange={(e) =>
+                        setEditingRule((prev) =>
+                          prev ? { ...prev, active: e.target.checked } : prev
+                        )
+                      }
+                    />
+                    <span>Active rule</span>
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setEditingRule(null)}
+                      className="px-3.5 py-1.5 border border-[#DFD5CA] bg-white rounded-lg text-xs cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={savingRule}
+                      className="px-4 py-1.5 bg-[#34312F] text-white rounded-lg text-xs font-medium hover:bg-[#4B4643] disabled:opacity-60 cursor-pointer"
+                    >
+                      {savingRule ? 'Saving...' : 'Save Redirect'}
+                    </button>
+                  </div>
+                </div>
+              </form>
+            )}
+
+            <div className="border border-[#EAE1D8] rounded-xl overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead className="bg-[#FAF7F4] border-b border-[#EAE1D8] uppercase tracking-wider text-[#7B736C]">
+                  <tr>
+                    <th className="text-left px-4 py-2.5 font-medium">From</th>
+                    <th className="text-left px-4 py-2.5 font-medium">To</th>
+                    <th className="text-left px-4 py-2.5 font-medium">Type</th>
+                    <th className="text-left px-4 py-2.5 font-medium">Status</th>
+                    <th className="text-right px-4 py-2.5 font-medium">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#F3ECE6]">
+                  {filteredRedirects.map((rule) => {
+                    const issue = redirectIssueByRuleId.get(rule.id);
+                    return (
+                      <tr key={rule.id} className="hover:bg-[#FAF7F4]/60">
+                        <td className="px-4 py-2.5 font-mono text-[#34312F]">
+                          <div className="flex items-center gap-1.5">
+                            {issue && (
+                              <span title={issue.message}>
+                                <AlertTriangle
+                                  className={`w-3.5 h-3.5 shrink-0 ${
+                                    issue.severity === 'error'
+                                      ? 'text-[#9E3535]'
+                                      : 'text-[#C9A98F]'
+                                  }`}
+                                />
+                              </span>
+                            )}
+                            <span>{rule.fromPath}</span>
+                          </div>
+                        </td>
+                        <td className="px-4 py-2.5 font-mono text-[#5E5751]">
+                          <span className="inline-flex items-center gap-1.5">
+                            <ArrowRight className="w-3 h-3 text-[#A56572]" />
+                            {rule.toPath}
+                          </span>
+                        </td>
+                        <td className="px-4 py-2.5 tabular-nums font-medium">{rule.statusCode}</td>
+                        <td className="px-4 py-2.5">
+                          <button
+                            type="button"
+                            onClick={() => handleToggleRule(rule)}
+                            className={`font-medium cursor-pointer ${
+                              rule.active ? 'text-emerald-800' : 'text-[#8A8078]'
+                            }`}
+                          >
+                            {rule.active ? 'Active' : 'Paused'}
+                          </button>
+                        </td>
+                        <td className="px-4 py-2.5 text-right space-x-3 whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingRule({ ...rule });
+                              setIsNewRule(false);
+                              setRuleError(null);
+                            }}
+                            className="text-[#34312F] hover:underline cursor-pointer"
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPendingDeleteRule(rule)}
+                            aria-label={`Delete redirect ${rule.fromPath}`}
+                            className="text-red-700 hover:underline inline-flex items-center cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {filteredRedirects.length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="px-4 py-6 text-center text-[#7B736C]">
+                        {redirects.length === 0
+                          ? 'No redirect rules configured yet.'
+                          : 'No redirects match your search.'}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* TAB: All Posts SEO Matrix */}
+      {activeTab === 'matrix' && (
+        <section className="bg-white border border-[#EAE1D8] rounded-xl overflow-hidden">
+          <div className="p-5 border-b border-[#EFE8E1] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div>
+              <h2 className="font-serif text-xl font-semibold text-[#34312F]">
+                Article SEO Matrix ({filteredMatrixRows.length}/{articles.length})
+              </h2>
+              <p className="text-xs text-[#7B736C] mt-0.5">
+                Sorted lowest score first so your highest-impact optimizations sit at the top.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-[#8A8078] absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={matrixSearch}
+                  onChange={(e) => setMatrixSearch(e.target.value)}
+                  placeholder="Search posts or keywords..."
+                  className="pl-8 pr-3 py-1.5 bg-[#FAF7F4] border border-[#DFD5CA] rounded-lg text-xs"
+                />
+              </div>
+              <select
+                value={matrixFilter}
+                onChange={(e) => setMatrixFilter(e.target.value as MatrixFilter)}
+                aria-label="Filter SEO matrix"
+                className="px-3 py-1.5 bg-white border border-[#DFD5CA] rounded-lg text-xs"
+              >
+                <option value="all">All Posts</option>
+                <option value="needs-work">Needs Work (&lt;75)</option>
+                <option value="missing-meta">Missing Meta Description</option>
+                <option value="missing-alt">Missing Featured Alt</option>
+                <option value="conflicts">Keyword Conflicts</option>
+                <option value="noindex">Noindex</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead className="bg-[#FAF7F4] border-b border-[#EAE1D8] uppercase tracking-wider text-[#7B736C]">
+                <tr>
+                  <th className="text-left px-5 py-3 font-medium">Article</th>
+                  <th className="text-left px-3 py-3 font-medium">Score</th>
+                  <th className="text-left px-3 py-3 font-medium">Focus Keyword</th>
+                  <th className="text-left px-3 py-3 font-medium">Words</th>
+                  <th className="text-left px-3 py-3 font-medium">Top Issue</th>
+                  <th className="text-right px-5 py-3 font-medium">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#F3ECE6]">
+                {filteredMatrixRows.map(({ article, metrics, isConflicting }) => {
+                  const scoreCls =
+                    metrics.score >= 85
+                      ? 'text-[#2D5F36] bg-[#F4F8F4] border-[#D4E4D4]'
+                      : metrics.score >= 65
+                      ? 'text-[#6B4F1D] bg-[#FFFBF2] border-[#EAD7B1]'
+                      : 'text-[#9E3535] bg-[#FDF2F2] border-[#F1D5D5]';
+                  return (
+                    <tr key={article.id} className="hover:bg-[#FAF7F4]/60">
+                      <td className="px-5 py-3 max-w-[260px]">
+                        <p className="font-medium text-[#34312F] truncate">{article.title}</p>
+                        <p className="text-[11px] text-[#7B736C] mt-0.5 flex items-center gap-1.5">
+                          <span className="capitalize">{article.status}</span>
+                          {article.noIndex && (
+                            <span className="text-[#9E3535] font-medium">· noindex</span>
+                          )}
+                          {isConflicting && (
+                            <span className="text-[#9E3535] font-medium">· conflict</span>
+                          )}
+                        </p>
+                      </td>
+                      <td className="px-3 py-3 whitespace-nowrap">
+                        <span
+                          className={`inline-block px-2 py-0.5 rounded-md border font-semibold tabular-nums ${scoreCls}`}
+                        >
+                          {metrics.score}
+                        </span>
+                      </td>
+                      <td className="px-3 py-3 max-w-[180px] truncate text-[#5E5751]">
+                        {article.focusKeywords || '—'}
+                      </td>
+                      <td className="px-3 py-3 tabular-nums text-[#5E5751]">
+                        {metrics.wordCount}
+                      </td>
+                      <td className="px-3 py-3 max-w-[210px] truncate text-[#6B645E]">
+                        {metrics.issues[0] || 'Looking great'}
+                      </td>
+                      <td className="px-5 py-3 text-right whitespace-nowrap space-x-3">
+                        <button
+                          type="button"
+                          onClick={() => setQuickEditArticle(article)}
+                          className="inline-flex items-center gap-1 font-medium text-[#A56572] hover:underline cursor-pointer"
+                        >
+                          <Pencil className="w-3 h-3" />
+                          <span>Quick Edit</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onEditArticle(article.id)}
+                          className="text-[#6B645E] hover:underline cursor-pointer"
+                        >
+                          Full
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+                {filteredMatrixRows.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="px-5 py-8 text-center text-[#7B736C]">
+                      No articles match the selected filter.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      <SeoArticleQuickEditModal
+        article={quickEditArticle}
+        onClose={() => setQuickEditArticle(null)}
+        onSaved={onRefresh}
+        onOpenFullEditor={(id) => onEditArticle(id)}
+      />
 
       <ConfirmDialog
         open={Boolean(pendingDeleteRule)}

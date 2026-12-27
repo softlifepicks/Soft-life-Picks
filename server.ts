@@ -1875,6 +1875,234 @@ async function startServer() {
     }
   });
 
+  app.post('/api/seo/grade-content', async (req: Request, res: Response) => {
+    const actor = await verifyAuthorizedEditorOrAdmin(req);
+    if (!actor) {
+      res.status(401).json({ error: 'Authorized editor or admin sign-in required.' });
+      return;
+    }
+
+    if (!checkSeoAiRateLimit(actor.uid)) {
+      res.status(429).json({
+        error: 'Too many AI SEO requests in a short window. Please wait a minute and try again.',
+      });
+      return;
+    }
+
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        error:
+          'GEMINI_API_KEY is not configured on the server. Please add or select a Gemini API key in Settings > Secrets.',
+      });
+      return;
+    }
+
+    const body = (req.body || {}) as Record<string, unknown>;
+    const title = typeof body.title === 'string' ? body.title.trim().slice(0, 260) : '';
+    if (!title) {
+      res.status(400).json({ error: 'Article title is required for SEO grading.' });
+      return;
+    }
+
+    const payload = {
+      title,
+      seoTitle: typeof body.seoTitle === 'string' ? body.seoTitle.trim().slice(0, 260) : '',
+      metaDescription:
+        typeof body.metaDescription === 'string' ? body.metaDescription.trim().slice(0, 400) : '',
+      focusKeywords:
+        typeof body.focusKeywords === 'string' ? body.focusKeywords.trim().slice(0, 300) : '',
+      categorySlug:
+        typeof body.categorySlug === 'string' ? body.categorySlug.trim().slice(0, 120) : '',
+      isReview: Boolean(body.isReview),
+      featuredImageAlt:
+        typeof body.featuredImageAlt === 'string'
+          ? body.featuredImageAlt.trim().slice(0, 260)
+          : '',
+      wordCount: Math.max(0, Math.min(50000, Number(body.wordCount) || 0)),
+      faqCount: Math.max(0, Math.min(100, Number(body.faqCount) || 0)),
+      prosCount: Math.max(0, Math.min(100, Number(body.prosCount) || 0)),
+      consCount: Math.max(0, Math.min(100, Number(body.consCount) || 0)),
+      hasProductRating: Boolean(body.hasProductRating),
+      contentExcerpt:
+        typeof body.contentExcerpt === 'string' ? body.contentExcerpt.trim().slice(0, 6000) : '',
+    };
+
+    try {
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        store: false,
+        system_instruction:
+          'You are a senior editorial SEO strategist auditing an article for SoftLifePicks (https://softlifepicks.com), a warm, calm, trustworthy beauty, fashion, and home decor review publication. ' +
+          'Evaluate ONLY the provided content and metadata — never invent fake specs, prices, ratings, or facts. ' +
+          'Return a realistic, constructive SEO grade breakdown across exactly these 6 categories: ' +
+          '1) Search Intent & Keyword Alignment, ' +
+          '2) Title & Meta Click-Through Appeal, ' +
+          '3) Content Depth & E-E-A-T Trust, ' +
+          '4) Readability & Scannable Structure, ' +
+          '5) On-Page Signals (FAQs, Pros/Cons, Alt Text), ' +
+          '6) Featured Snippet & Rich Result Readiness. ' +
+          'Provide 2-4 specific strengths, 4-6 prioritized actionable improvement suggestions (concrete steps, not generic advice), 3-5 missing reader subtopics/questions, ' +
+          'an improvedTitle (50-60 characters, compelling and natural), and an improvedMetaDescription (135-155 characters, no quotes or hashtags).',
+        input: JSON.stringify(payload),
+        generation_config: { thinking_level: 'low' },
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              overallScore: { type: 'integer' },
+              letterGrade: { type: 'string' },
+              executiveSummary: { type: 'string' },
+              categories: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    name: { type: 'string' },
+                    score: { type: 'integer' },
+                    status: {
+                      type: 'string',
+                      enum: ['strong', 'good', 'needs_work', 'critical'],
+                    },
+                    finding: { type: 'string' },
+                  },
+                  required: ['name', 'score', 'status', 'finding'],
+                },
+              },
+              strengths: {
+                type: 'array',
+                items: { type: 'string' },
+              },
+              suggestions: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    priority: { type: 'string', enum: ['high', 'medium', 'low'] },
+                    category: { type: 'string' },
+                    title: { type: 'string' },
+                    action: { type: 'string' },
+                    impact: { type: 'string', enum: ['high', 'medium', 'low'] },
+                  },
+                  required: ['priority', 'category', 'title', 'action', 'impact'],
+                },
+              },
+              missingTopics: {
+                type: 'array',
+                items: { type: 'string' },
+              },
+              improvedTitle: { type: 'string' },
+              improvedMetaDescription: { type: 'string' },
+            },
+            required: [
+              'overallScore',
+              'letterGrade',
+              'executiveSummary',
+              'categories',
+              'strengths',
+              'suggestions',
+              'missingTopics',
+              'improvedTitle',
+              'improvedMetaDescription',
+            ],
+          },
+        },
+      });
+
+      const rawJson = (interaction.output_text || '').trim();
+      if (!rawJson) {
+        res.status(502).json({ error: 'AI returned an empty grading report. Please try again.' });
+        return;
+      }
+
+      const parsed = JSON.parse(rawJson) as Record<string, unknown>;
+      const clampScore = (v: unknown) =>
+        Math.max(0, Math.min(100, Math.round(Number(v) || 0)));
+      const normalizeLevel = (v: unknown): 'high' | 'medium' | 'low' =>
+        v === 'high' || v === 'low' ? v : 'medium';
+      const normalizeStatus = (
+        v: unknown
+      ): 'strong' | 'good' | 'needs_work' | 'critical' =>
+        v === 'strong' || v === 'good' || v === 'needs_work' || v === 'critical'
+          ? v
+          : 'good';
+
+      const grade = {
+        overallScore: clampScore(parsed.overallScore),
+        letterGrade: sanitizeSeoSuggestionText(String(parsed.letterGrade || 'B'), 3),
+        executiveSummary: sanitizeSeoSuggestionText(
+          String(parsed.executiveSummary || ''),
+          420
+        ),
+        categories: (Array.isArray(parsed.categories) ? parsed.categories : [])
+          .slice(0, 6)
+          .map((c) => {
+            const rec = (c || {}) as Record<string, unknown>;
+            return {
+              name: sanitizeSeoSuggestionText(String(rec.name || ''), 80),
+              score: clampScore(rec.score),
+              status: normalizeStatus(rec.status),
+              finding: sanitizeSeoSuggestionText(String(rec.finding || ''), 280),
+            };
+          })
+          .filter((c) => c.name),
+        strengths: (Array.isArray(parsed.strengths) ? parsed.strengths : [])
+          .slice(0, 5)
+          .map((s) => sanitizeSeoSuggestionText(String(s || ''), 200))
+          .filter(Boolean),
+        suggestions: (Array.isArray(parsed.suggestions) ? parsed.suggestions : [])
+          .slice(0, 8)
+          .map((s) => {
+            const rec = (s || {}) as Record<string, unknown>;
+            return {
+              priority: normalizeLevel(rec.priority),
+              category: sanitizeSeoSuggestionText(String(rec.category || 'SEO'), 80),
+              title: sanitizeSeoSuggestionText(String(rec.title || ''), 120),
+              action: sanitizeSeoSuggestionText(String(rec.action || ''), 360),
+              impact: normalizeLevel(rec.impact),
+            };
+          })
+          .filter((s) => s.title && s.action),
+        missingTopics: (Array.isArray(parsed.missingTopics) ? parsed.missingTopics : [])
+          .slice(0, 6)
+          .map((s) => sanitizeSeoSuggestionText(String(s || ''), 160))
+          .filter(Boolean),
+        improvedTitle: sanitizeSeoSuggestionText(String(parsed.improvedTitle || ''), 85),
+        improvedMetaDescription: sanitizeSeoSuggestionText(
+          String(parsed.improvedMetaDescription || ''),
+          170
+        ),
+      };
+
+      res.json({ grade });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')) {
+        res.status(429).json({
+          error:
+            'AI rate limit or quota reached. Please wait a moment or check your API key billing in Settings > Secrets.',
+        });
+        return;
+      }
+      if (
+        msg.includes('403') ||
+        msg.includes('PERMISSION_DENIED') ||
+        msg.includes('API_KEY_INVALID')
+      ) {
+        res.status(403).json({
+          error:
+            'Gemini API key was rejected. Please verify your API key in Settings > Secrets.',
+        });
+        return;
+      }
+      res.status(502).json({
+        error: `AI SEO content grading failed: ${msg.slice(0, 220)}`,
+      });
+    }
+  });
+
   // =========================================================================
   // Weekly Automated SEO Email Summary Scheduler & Routes
   // =========================================================================
@@ -2774,6 +3002,245 @@ async function startServer() {
       .send(xml);
   });
 
+  app.post('/api/seo/sitemap/regenerate', async (req: Request, res: Response) => {
+    const actor = await verifyAuthorizedEditorOrAdmin(req);
+    if (!actor) {
+      res.status(401).json({ error: 'Authorized editor or admin sign-in required.' });
+      return;
+    }
+
+    try {
+      // Clear cached SEO snapshot so fresh Firestore docs are fetched immediately
+      seoDataCache = null;
+      const baseUrl = getBaseUrl(req);
+      const { articles, categories, products, authors } = await getCachedSeoSnapshot();
+
+      const staticPaths: Array<{ path: string; priority: string; changefreq: string }> = [
+        { path: '/', priority: '1.0', changefreq: 'daily' },
+        { path: '/reviews', priority: '0.9', changefreq: 'daily' },
+        { path: '/blog', priority: '0.9', changefreq: 'daily' },
+        { path: '/authors', priority: '0.7', changefreq: 'weekly' },
+        { path: '/about', priority: '0.6', changefreq: 'monthly' },
+        { path: '/contact', priority: '0.6', changefreq: 'monthly' },
+        { path: '/privacy-policy', priority: '0.3', changefreq: 'yearly' },
+        { path: '/terms-and-conditions', priority: '0.3', changefreq: 'yearly' },
+      ];
+
+      const seenLocs = new Set<string>();
+      const urls: Array<{
+        loc: string;
+        lastmod?: string;
+        changefreq: string;
+        priority: string;
+        imageUrl?: string;
+        imageTitle?: string;
+      }> = [];
+      const pushUrl = (
+        loc: string,
+        priority: string,
+        changefreq: string,
+        lastmod?: string,
+        imageUrl?: string,
+        imageTitle?: string
+      ) => {
+        if (loc.replace(/\/+$/, '').toLowerCase().endsWith('/affiliate-disclosure')) return;
+        if (seenLocs.has(loc)) return;
+        seenLocs.add(loc);
+        urls.push({ loc, priority, changefreq, lastmod, imageUrl, imageTitle });
+      };
+
+      for (const s of staticPaths) pushUrl(`${baseUrl}${s.path}`, s.priority, s.changefreq);
+
+      const activeCategoryKeys = new Set<string>();
+      const activeSubcategoryKeys = new Set<string>();
+      const usedAuthorSlugs = new Set<string>();
+
+      for (const art of articles) {
+        const status = art.fields?.status?.stringValue;
+        const slug = art.fields?.slug?.stringValue;
+        const categorySlug = art.fields?.categorySlug?.stringValue;
+        const subcategorySlug = art.fields?.subcategorySlug?.stringValue;
+        const noIndex = art.fields?.noIndex?.booleanValue;
+        const title = art.fields?.title?.stringValue || '';
+        const rawImg = art.fields?.ogImage?.stringValue || art.fields?.featuredImage?.stringValue || '';
+        const imageUrl = toSafeAbsoluteUrl(rawImg, baseUrl);
+        if (status === 'published' && slug && !noIndex) {
+          if (categorySlug) activeCategoryKeys.add(categorySlug);
+          if (categorySlug && subcategorySlug) {
+            activeSubcategoryKeys.add(`${categorySlug}/${subcategorySlug}`);
+          }
+          const articlePath =
+            categorySlug && subcategorySlug
+              ? `/${categorySlug}/${subcategorySlug}/${slug}`
+              : `/reviews/${slug}`;
+          const rawMod =
+            art.updateTime?.slice(0, 10) || art.fields?.publishedAt?.stringValue?.slice(0, 10);
+          pushUrl(
+            `${baseUrl}${articlePath}`,
+            '0.9',
+            'weekly',
+            rawMod,
+            imageUrl || undefined,
+            title || undefined
+          );
+        }
+      }
+
+      for (const prod of products) {
+        const categorySlug = prod.fields?.categorySlug?.stringValue;
+        const subcategorySlug = prod.fields?.subcategorySlug?.stringValue;
+        if (categorySlug) activeCategoryKeys.add(categorySlug);
+        if (categorySlug && subcategorySlug) {
+          activeSubcategoryKeys.add(`${categorySlug}/${subcategorySlug}`);
+        }
+      }
+
+      for (const cat of categories) {
+        const slug = cat.fields?.slug?.stringValue;
+        const parentSlug = cat.fields?.parentSlug?.stringValue;
+        const rawBanner = cat.fields?.bannerImage?.stringValue || '';
+        const bannerUrl = toSafeAbsoluteUrl(rawBanner, baseUrl);
+        if (!slug) continue;
+        if (!parentSlug && activeCategoryKeys.has(slug)) {
+          pushUrl(
+            `${baseUrl}/${slug}`,
+            '0.8',
+            'weekly',
+            cat.updateTime?.slice(0, 10),
+            bannerUrl || undefined,
+            cat.fields?.name?.stringValue || undefined
+          );
+        } else if (parentSlug && activeSubcategoryKeys.has(`${parentSlug}/${slug}`)) {
+          pushUrl(
+            `${baseUrl}/${parentSlug}/${slug}`,
+            '0.7',
+            'weekly',
+            cat.updateTime?.slice(0, 10),
+            bannerUrl || undefined,
+            cat.fields?.name?.stringValue || undefined
+          );
+        }
+      }
+
+      for (const author of authors) {
+        const displayName = (author.fields?.displayName?.stringValue || '').trim();
+        const id =
+          author.fields?.id?.stringValue || (author.name ? path.basename(author.name) : '');
+        if (!displayName) continue;
+        const baseSlug = slugifyServer(displayName) || slugifyServer(id) || 'author';
+        const authorSlug = ensureUniqueServerSlug(baseSlug, usedAuthorSlugs);
+        pushUrl(
+          `${baseUrl}/authors/${encodeURIComponent(authorSlug)}`,
+          '0.6',
+          'weekly',
+          author.updateTime?.slice(0, 10)
+        );
+      }
+
+      const xmlItems = urls
+        .map((u) => {
+          const imgBlock = u.imageUrl
+            ? `\n    <image:image>\n      <image:loc>${escapeXml(u.imageUrl)}</image:loc>${
+                u.imageTitle ? `\n      <image:title>${escapeXml(u.imageTitle)}</image:title>` : ''
+              }\n    </image:image>`
+            : '';
+          return `  <url>\n    <loc>${escapeXml(u.loc)}</loc>${
+            u.lastmod ? `\n    <lastmod>${escapeXml(u.lastmod)}</lastmod>` : ''
+          }\n    <changefreq>${u.changefreq}</changefreq>\n    <priority>${u.priority}</priority>${imgBlock}\n  </url>`;
+        })
+        .join('\n');
+
+      const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">\n${xmlItems}\n</urlset>\n`;
+
+      let savedToDisk = false;
+      try {
+        const publicSitemapPath = path.join(process.cwd(), 'public', 'sitemap.xml');
+        fs.mkdirSync(path.dirname(publicSitemapPath), { recursive: true });
+        fs.writeFileSync(publicSitemapPath, xml, 'utf-8');
+        const distDir = path.join(process.cwd(), 'dist');
+        if (fs.existsSync(distDir)) {
+          fs.writeFileSync(path.join(distDir, 'sitemap.xml'), xml, 'utf-8');
+        }
+        savedToDisk = true;
+      } catch {
+        savedToDisk = false;
+      }
+
+      res.json({
+        ok: true,
+        urlCount: urls.length,
+        savedToDisk,
+        generatedAt: new Date().toISOString(),
+        sitemapUrl: `${baseUrl}/sitemap.xml`,
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: `Unable to regenerate sitemap: ${err instanceof Error ? err.message : 'unknown error'}`,
+      });
+    }
+  });
+
+  app.post('/api/seo/sitemap/submit-indexnow', async (req: Request, res: Response) => {
+    const actor = await verifyAuthorizedEditorOrAdmin(req);
+    if (!actor) {
+      res.status(401).json({ error: 'Authorized editor or admin sign-in required.' });
+      return;
+    }
+
+    const indexNowKey = (process.env.INDEXNOW_KEY || '').trim();
+    if (!indexNowKey) {
+      res.status(503).json({
+        error:
+          'INDEXNOW_KEY is not configured on the server yet. Add INDEXNOW_KEY in Settings > Secrets and host /<key>.txt to enable automatic IndexNow pushes, or submit directly via Google Search Console / Bing Webmaster Tools below.',
+      });
+      return;
+    }
+
+    const baseUrl = getBaseUrl(req);
+    const host = new URL(baseUrl).hostname;
+    const rawUrls = Array.isArray(req.body?.urls) ? req.body.urls : [];
+    const safeUrls = rawUrls
+      .filter((u: unknown): u is string => typeof u === 'string' && u.startsWith(baseUrl))
+      .slice(0, 100);
+
+    if (safeUrls.length === 0) {
+      res.status(400).json({ error: 'No valid site URLs provided for IndexNow submission.' });
+      return;
+    }
+
+    try {
+      const resp = await fetch('https://api.indexnow.org/indexnow', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json; charset=utf-8' },
+        body: JSON.stringify({
+          host,
+          key: indexNowKey,
+          keyLocation: `${baseUrl}/${indexNowKey}.txt`,
+          urlList: safeUrls,
+        }),
+        signal: AbortSignal.timeout(8000),
+      });
+
+      if (!resp.ok && resp.status !== 202) {
+        res.status(502).json({
+          error: `IndexNow returned HTTP ${resp.status}. Verify your key file is reachable at ${baseUrl}/${indexNowKey}.txt.`,
+        });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        submittedCount: safeUrls.length,
+        status: resp.status,
+        submittedAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      res.status(502).json({
+        error: `IndexNow submission failed: ${err instanceof Error ? err.message : 'network error'}`,
+      });
+    }
+  });
+
   app.get('/authors/:authorSlug/rss.xml', async (req: Request, res: Response) => {
     const rawParam = typeof req.params.authorSlug === 'string' ? req.params.authorSlug.trim() : '';
     if (!rawParam || rawParam.length > 160 || !/^[a-zA-Z0-9_-]+$/.test(rawParam)) {
@@ -3492,34 +3959,31 @@ async function startServer() {
                   publisher: { '@id': organizationId },
                   articleSection: artCatName,
                 },
-                ...(artIsReview
+                ...(artIsReview && artRating > 0
                   ? [
                       {
-                        '@type': 'Review',
-                        '@id': `${canonical}#review`,
-                        name: title,
-                        reviewBody: artVerdict || artMetaDesc,
-                        url: canonical,
-                        author: authorRef,
-                        publisher: { '@id': organizationId },
-                        ...(artPubDate ? { datePublished: artPubDate } : {}),
-                        ...(artModDate ? { dateModified: artModDate } : {}),
-                        itemReviewed: {
-                          '@type': 'Product',
-                          name: itemLabel,
-                          description: artShortDesc || artMetaDesc,
-                          ...(ogImage ? { image: ogImage } : {}),
+                        '@type': 'Product',
+                        '@id': `${canonical}#product`,
+                        name: itemLabel,
+                        description: artShortDesc || artMetaDesc,
+                        ...(ogImage ? { image: ogImage } : {}),
+                        review: {
+                          '@type': 'Review',
+                          '@id': `${canonical}#review`,
+                          name: title,
+                          reviewBody: artVerdict || artMetaDesc,
+                          url: canonical,
+                          author: authorRef,
+                          publisher: { '@id': organizationId },
+                          ...(artPubDate ? { datePublished: artPubDate } : {}),
+                          ...(artModDate ? { dateModified: artModDate } : {}),
+                          reviewRating: {
+                            '@type': 'Rating',
+                            ratingValue: Number(artRating.toFixed(1)),
+                            bestRating: 5,
+                            worstRating: 1,
+                          },
                         },
-                        ...(artRating > 0
-                          ? {
-                              reviewRating: {
-                                '@type': 'Rating',
-                                ratingValue: Number(artRating.toFixed(1)),
-                                bestRating: 5,
-                                worstRating: 1,
-                              },
-                            }
-                          : {}),
                       },
                     ]
                   : []),

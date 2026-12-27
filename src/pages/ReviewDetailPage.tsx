@@ -457,66 +457,63 @@ export function ReviewDetailPage() {
         articleSection: categoryName,
         keywords: (article.tags || []).join(', '),
       },
-      ...(isReviewArticle
+      ...(isReviewArticle && ratingVal > 0
         ? [
             {
-              '@type': 'Review',
-              '@id': `${canonical}#review`,
-              name: article.seoTitle || article.title,
-              reviewBody: article.finalVerdict || article.metaDescription || article.shortDescription,
-              datePublished: article.publishedAt || lastUpdatedDate,
-              dateModified: lastUpdatedDate || article.publishedAt,
-              author: authorSchema,
-              publisher: { '@id': organizationId },
-              url: canonical,
-              itemReviewed: {
-                '@type': 'Product',
-                name: article.productName || linkedProduct?.name || article.title,
-                description: article.shortDescription || linkedProduct?.description,
-                image: resolvedOgImage || resolveAbsoluteUrl(linkedProduct?.image, origin) || undefined,
-                ...(linkedProduct?.brand
+              '@type': 'Product',
+              '@id': `${canonical}#product`,
+              name: article.productName || linkedProduct?.name || article.title,
+              description: article.shortDescription || linkedProduct?.description,
+              image: resolvedOgImage || resolveAbsoluteUrl(linkedProduct?.image, origin) || undefined,
+              ...(linkedProduct?.brand
+                ? {
+                    brand: {
+                      '@type': 'Brand',
+                      name: linkedProduct.brand,
+                    },
+                  }
+                : {}),
+              review: {
+                '@type': 'Review',
+                '@id': `${canonical}#review`,
+                name: article.seoTitle || article.title,
+                reviewBody: article.finalVerdict || article.metaDescription || article.shortDescription,
+                datePublished: article.publishedAt || lastUpdatedDate,
+                dateModified: lastUpdatedDate || article.publishedAt,
+                author: authorSchema,
+                publisher: { '@id': organizationId },
+                url: canonical,
+                reviewRating: {
+                  '@type': 'Rating',
+                  ratingValue: Number(ratingVal.toFixed(1)),
+                  bestRating: 5,
+                  worstRating: 1,
+                },
+                ...(reviewPros.length > 0
                   ? {
-                      brand: {
-                        '@type': 'Brand',
-                        name: linkedProduct.brand,
+                      positiveNotes: {
+                        '@type': 'ItemList',
+                        itemListElement: reviewPros.map((note, idx) => ({
+                          '@type': 'ListItem',
+                          position: idx + 1,
+                          name: note,
+                        })),
+                      },
+                    }
+                  : {}),
+                ...(reviewCons.length > 0
+                  ? {
+                      negativeNotes: {
+                        '@type': 'ItemList',
+                        itemListElement: reviewCons.map((note, idx) => ({
+                          '@type': 'ListItem',
+                          position: idx + 1,
+                          name: note,
+                        })),
                       },
                     }
                   : {}),
               },
-              ...(ratingVal > 0
-                ? {
-                    reviewRating: {
-                      '@type': 'Rating',
-                      ratingValue: Number(ratingVal.toFixed(1)),
-                      bestRating: 5,
-                      worstRating: 1,
-                    },
-                  }
-                : {}),
-              ...(reviewPros.length > 0
-                ? {
-                    positiveNotes: {
-                      '@type': 'ItemList',
-                      itemListElement: reviewPros.map((note, idx) => ({
-                        '@type': 'ListItem',
-                        position: idx + 1,
-                        name: note,
-                      })),
-                    },
-                  }
-                : {}),
-              ...(reviewCons.length > 0
-                ? {
-                    negativeNotes: {
-                      '@type': 'ItemList',
-                      itemListElement: reviewCons.map((note, idx) => ({
-                        '@type': 'ListItem',
-                        position: idx + 1,
-                        name: note,
-                      })),
-                    },
-                  }
-                : {}),
             },
           ]
         : []),
@@ -931,7 +928,7 @@ export function ReviewDetailPage() {
         articleId={article.id}
         articleSlug={article.slug}
         source="review-sidebar"
-        label="Check price"
+        label="Visit Store"
         className="[&>a]:w-full"
       />
     </div>

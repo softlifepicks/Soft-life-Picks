@@ -1810,7 +1810,7 @@ export function WishlistDrawer() {
                                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#F4E8E5] hover:bg-[#A56572] text-[#7D4652] hover:text-white text-[11px] font-medium transition-colors"
                                 >
                                   <ShoppingBag className="w-3 h-3 shrink-0" />
-                                  <span>Check Price</span>
+                                  <span>Visit Store</span>
                                 </a>
                               )}
                           </div>

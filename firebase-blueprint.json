@@ -504,6 +504,121 @@
         "recordedBy",
         "createdAt"
       ]
+    },
+    "SeoMonthlyTrend": {
+      "title": "SeoMonthlyTrend",
+      "description": "Monthly historical SEO keyword ranking and organic traffic record keyed by YYYY-MM.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$" },
+        "month": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$" },
+        "organicClicks": { "type": "number" },
+        "impressions": { "type": "number" },
+        "avgPosition": { "type": "number" },
+        "top3Keywords": { "type": "number" },
+        "top10Keywords": { "type": "number" },
+        "top50Keywords": { "type": "number" },
+        "ctr": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 400 },
+        "source": { "type": "string", "enum": ["manual", "csv", "site-stats"] },
+        "recordedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "month",
+        "organicClicks",
+        "impressions",
+        "avgPosition",
+        "top3Keywords",
+        "top10Keywords",
+        "top50Keywords",
+        "ctr",
+        "source",
+        "recordedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SeoAlertConfig": {
+      "title": "SeoAlertConfig",
+      "description": "Threshold and email notification preferences for SEO ranking and traffic drop alerts.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "enum": ["default"] },
+        "trafficDropPct": { "type": "number" },
+        "rankDropPositions": { "type": "number" },
+        "top10DropCount": { "type": "number" },
+        "emailAlertsEnabled": { "type": "boolean" },
+        "recipientEmail": { "type": "string", "maxLength": 200 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "trafficDropPct", "rankDropPositions", "top10DropCount", "emailAlertsEnabled", "recipientEmail", "updatedBy", "updatedAt"]
+    },
+    "SeoDropAlert": {
+      "title": "SeoDropAlert",
+      "description": "Detected keyword ranking or organic traffic drop alert for admin review.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dedupeKey": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "severity": { "type": "string", "enum": ["critical", "warning"] },
+        "metricType": { "type": "string", "enum": ["traffic", "impressions", "position", "keyword-tier", "seo-score"] },
+        "status": { "type": "string", "enum": ["active", "acknowledged", "resolved"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "articleId": { "type": "string", "maxLength": 128 },
+        "articleTitle": { "type": "string", "maxLength": 240 },
+        "periodLabel": { "type": "string", "maxLength": 80 },
+        "previousValue": { "type": "number" },
+        "currentValue": { "type": "number" },
+        "deltaLabel": { "type": "string", "maxLength": 60 },
+        "emailSentAt": { "type": "string", "maxLength": 64 },
+        "detectedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "dedupeKey", "severity", "metricType", "status", "title", "message", "previousValue", "currentValue", "deltaLabel", "detectedBy", "createdAt", "updatedAt"]
+    },
+    "SeoCompetitor": {
+      "title": "SeoCompetitor",
+      "description": "Tracked feminine lifestyle competitor publication for keyword ranking comparison.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "domain": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "niche": { "type": "string", "maxLength": 120 },
+        "recordedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "domain", "recordedBy", "createdAt", "updatedAt"]
+    },
+    "SeoCompetitorRanking": {
+      "title": "SeoCompetitorRanking",
+      "description": "Head-to-head keyword ranking comparison entry between SoftLifePicks and a competitor.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "keyword": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "competitorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "competitorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "competitorDomain": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "ourPosition": { "type": "number" },
+        "competitorPosition": { "type": "number" },
+        "ourUrl": { "type": "string", "maxLength": 600 },
+        "competitorUrl": { "type": "string", "maxLength": 600 },
+        "monthlyVolume": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 300 },
+        "checkedDate": { "type": "string", "maxLength": 20 },
+        "recordedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "keyword", "competitorId", "competitorName", "competitorDomain", "ourPosition", "competitorPosition", "monthlyVolume", "checkedDate", "recordedBy", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -602,6 +717,26 @@
     "/seoAuditSnapshots/{snapshotId}": {
       "schema": { "$ref": "#/entities/SeoAuditSnapshot" },
       "description": "Immutable historical SEO grade snapshots for trend chart tracking."
+    },
+    "/seoMonthlyTrends/{monthKey}": {
+      "schema": { "$ref": "#/entities/SeoMonthlyTrend" },
+      "description": "Monthly keyword ranking and organic traffic records keyed by YYYY-MM."
+    },
+    "/seoAlertConfigs/{configId}": {
+      "schema": { "$ref": "#/entities/SeoAlertConfig" },
+      "description": "SEO drop alert thresholds and email recipient settings."
+    },
+    "/seoDropAlerts/{alertId}": {
+      "schema": { "$ref": "#/entities/SeoDropAlert" },
+      "description": "Detected ranking and traffic drop alerts for editorial review."
+    },
+    "/seoCompetitors/{competitorId}": {
+      "schema": { "$ref": "#/entities/SeoCompetitor" },
+      "description": "Tracked competitor domains in the feminine lifestyle niche."
+    },
+    "/seoCompetitorRankings/{rankingId}": {
+      "schema": { "$ref": "#/entities/SeoCompetitorRanking" },
+      "description": "Head-to-head keyword ranking comparisons against competitors."
     }
   }
 }

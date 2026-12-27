@@ -3,6 +3,7 @@ import {
   Activity,
   AlertTriangle,
   ArrowRight,
+  Bell,
   Code2,
   ExternalLink,
   Eye,
@@ -14,10 +15,12 @@ import {
   Plus,
   Search,
   Settings2,
+  ShieldAlert,
   Sparkles,
   Table2,
   Target,
   Trash2,
+  Trophy,
   X,
 } from 'lucide-react';
 import {
@@ -53,6 +56,13 @@ import { SeoAiContentGraderCard } from '../../components/admin/SeoAiContentGrade
 import { SeoInternalLinkTool } from '../../components/admin/SeoInternalLinkTool';
 import { SeoMetaValidatorCard, validateArticleMeta } from '../../components/admin/SeoMetaValidatorCard';
 import { SitemapGeneratorSubmitterCard } from '../../components/admin/SitemapGeneratorSubmitterCard';
+import { SeoKeywordDensityChartCard } from '../../components/admin/SeoKeywordDensityChartCard';
+import { SeoHistoricalTrendsCard } from '../../components/admin/SeoHistoricalTrendsCard';
+import { SeoDropAlertsCard } from '../../components/admin/SeoDropAlertsCard';
+import { SeoOverallHealthGaugeCard } from '../../components/admin/SeoOverallHealthGaugeCard';
+import { SeoContentAuditTool } from '../../components/admin/SeoContentAuditTool';
+import { SeoCompetitorComparisonTab } from '../../components/admin/SeoCompetitorComparisonTab';
+import { runContentAudit } from '../../lib/seoContentAudit';
 
 interface AdminSeoViewProps {
   globalSettings: GlobalSettingsData;
@@ -65,7 +75,7 @@ interface AdminSeoViewProps {
   onRefresh: () => Promise<void>;
 }
 
-type SeoTab = 'overview' | 'ai-grader' | 'links' | 'meta-validator' | 'serp' | 'research' | 'keywords' | 'schema' | 'redirects' | 'matrix';
+type SeoTab = 'overview' | 'content-audit' | 'competitors' | 'ai-grader' | 'links' | 'meta-validator' | 'serp' | 'research' | 'keywords' | 'schema' | 'redirects' | 'matrix';
 type MatrixFilter = 'all' | 'needs-work' | 'missing-meta' | 'missing-alt' | 'noindex' | 'conflicts';
 
 export function AdminSeoView({
@@ -99,6 +109,11 @@ export function AdminSeoView({
   const [matrixSearch, setMatrixSearch] = useState('');
   const [matrixFilter, setMatrixFilter] = useState<MatrixFilter>('all');
   const [quickEditArticle, setQuickEditArticle] = useState<Article | null>(null);
+  const [dropAlertCounts, setDropAlertCounts] = useState({ active: 0, critical: 0 });
+
+  const handleAlertCountsChange = useCallback((activeCount: number, criticalCount: number) => {
+    setDropAlertCounts({ active: activeCount, critical: criticalCount });
+  }, []);
 
   const loadRedirects = useCallback(async () => {
     const list = await fetchRedirects();
@@ -137,6 +152,11 @@ export function AdminSeoView({
     }
     const dups = new Set([...counts.entries()].filter(([, c]) => c > 1).map(([k]) => k));
     return published.filter((art) => !validateArticleMeta(art, dups).isPassing).length;
+  }, [articles]);
+
+  const contentAuditIssueCount = useMemo(() => {
+    const res = runContentAudit(articles, new Map(), { reviewsOnly: true });
+    return res.thinCount + res.missingAltArticleCount;
   }, [articles]);
 
   const redirectIssueByRuleId = useMemo(() => {
@@ -279,7 +299,21 @@ export function AdminSeoView({
     badge?: number;
     badgeTone?: 'warn' | 'danger' | 'neutral';
   }> = [
-    { id: 'overview', label: 'Overview & Audit', icon: Activity },
+    {
+      id: 'overview',
+      label: 'Overview & Audit',
+      icon: Activity,
+      badge: dropAlertCounts.active || undefined,
+      badgeTone: dropAlertCounts.critical > 0 ? 'danger' : 'warn',
+    },
+    {
+      id: 'content-audit',
+      label: 'Content Audit',
+      icon: ShieldAlert,
+      badge: contentAuditIssueCount || undefined,
+      badgeTone: contentAuditIssueCount > 0 ? 'warn' : 'neutral',
+    },
+    { id: 'competitors', label: 'Competitors', icon: Trophy },
     { id: 'ai-grader', label: 'AI Content Grader', icon: Sparkles },
     {
       id: 'links',
@@ -354,6 +388,40 @@ export function AdminSeoView({
         </div>
       </div>
 
+      {/* Active In-Dashboard Drop Alert Banner */}
+      {dropAlertCounts.active > 0 && (
+        <div
+          className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 rounded-xl border text-xs ${
+            dropAlertCounts.critical > 0
+              ? 'bg-[#FDF2F2] border-[#F1D5D5] text-[#9E3535]'
+              : 'bg-[#FFFBF2] border-[#EAD7B1] text-[#6B4F1D]'
+          }`}
+        >
+          <div className="flex items-center gap-2 font-medium">
+            <Bell className="w-4 h-4 shrink-0" />
+            <span>
+              {dropAlertCounts.active} active ranking or traffic drop alert
+              {dropAlertCounts.active === 1 ? '' : 's'} detected
+              {dropAlertCounts.critical > 0
+                ? ` (${dropAlertCounts.critical} critical).`
+                : '.'}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('overview');
+              window.setTimeout(() => {
+                document.getElementById('seo-drop-alerts')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }, 80);
+            }}
+            className="px-3 py-1.5 bg-white border border-current/25 rounded-lg font-medium hover:opacity-90 cursor-pointer shrink-0"
+          >
+            Review Alerts
+          </button>
+        </div>
+      )}
+
       {/* Tab Navigation */}
       <nav
         aria-label="SEO tools navigation"
@@ -396,6 +464,20 @@ export function AdminSeoView({
       {/* TAB: Overview & Audit */}
       {activeTab === 'overview' && (
         <div className="space-y-6">
+          <SeoOverallHealthGaugeCard
+            globalSettings={form}
+            articles={articles}
+            categories={categories}
+            products={products}
+            authors={authors}
+            onNavigateTab={(tab) => setActiveTab(tab)}
+            onJumpToDensity={() => {
+              document
+                .getElementById('seo-keyword-density-chart')
+                ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }}
+          />
+
           {/* Quick Tool Jump Row */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             <button
@@ -493,6 +575,22 @@ export function AdminSeoView({
             </button>
           </div>
 
+          <SeoDropAlertsCard
+            articles={articles}
+            onOpenArticleEditor={(id) => onEditArticle(id)}
+            onActiveCountChange={handleAlertCountsChange}
+          />
+
+          <div id="seo-keyword-density-chart">
+            <SeoKeywordDensityChartCard
+              articles={articles}
+              onQuickEdit={(art) => setQuickEditArticle(art)}
+              onOpenFullEditor={(id) => onEditArticle(id)}
+            />
+          </div>
+
+          <SeoHistoricalTrendsCard />
+
           <SeoHealthAuditCard
             globalSettings={form}
             articles={articles}
@@ -505,6 +603,20 @@ export function AdminSeoView({
             onRefresh={onRefresh}
           />
         </div>
+      )}
+
+      {/* TAB: Content Audit */}
+      {activeTab === 'content-audit' && (
+        <SeoContentAuditTool
+          articles={articles}
+          onRefresh={onRefresh}
+          onOpenFullEditor={(id) => onEditArticle(id)}
+        />
+      )}
+
+      {/* TAB: Competitor Keyword Comparison */}
+      {activeTab === 'competitors' && (
+        <SeoCompetitorComparisonTab articles={articles} />
       )}
 
       {/* TAB: AI Content Grader */}

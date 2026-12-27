@@ -24,6 +24,10 @@ service cloud.firestore {
       return slug is string && slug.size() >= 1 && slug.size() <= 160 && slug.matches('^[a-z0-9-]+$');
     }
 
+    function isValidMonthKey(monthKey) {
+      return monthKey is string && monthKey.size() == 7 && monthKey.matches('^[0-9]{4}-(0[1-9]|1[0-2])$');
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -563,6 +567,125 @@ service cloud.firestore {
         && data.source is string && data.source in ['auto', 'manual', 'autofix']
         && isValidId(data.recordedBy)
         && data.createdAt is timestamp;
+    }
+
+    function isValidSeoMonthlyTrend(data) {
+      return data.keys().hasAll([
+        'id', 'month', 'organicClicks', 'impressions', 'avgPosition',
+        'top3Keywords', 'top10Keywords', 'top50Keywords', 'ctr',
+        'source', 'recordedBy', 'createdAt', 'updatedAt'
+      ])
+        && data.keys().hasOnly([
+          'id', 'month', 'organicClicks', 'impressions', 'avgPosition',
+          'top3Keywords', 'top10Keywords', 'top50Keywords', 'ctr',
+          'notes', 'source', 'recordedBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidMonthKey(data.id)
+        && isValidMonthKey(data.month)
+        && data.id == data.month
+        && data.organicClicks is int && data.organicClicks >= 0 && data.organicClicks <= 100000000
+        && data.impressions is int && data.impressions >= 0 && data.impressions <= 1000000000
+        && data.avgPosition is number && data.avgPosition >= 0 && data.avgPosition <= 100
+        && data.top3Keywords is int && data.top3Keywords >= 0 && data.top3Keywords <= 100000
+        && data.top10Keywords is int && data.top10Keywords >= 0 && data.top10Keywords <= 100000
+        && data.top50Keywords is int && data.top50Keywords >= 0 && data.top50Keywords <= 100000
+        && data.ctr is number && data.ctr >= 0 && data.ctr <= 100
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 400))
+        && data.source is string && data.source in ['manual', 'csv', 'site-stats']
+        && isValidId(data.recordedBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSeoAlertConfig(data) {
+      return data.keys().hasAll([
+        'id', 'trafficDropPct', 'rankDropPositions', 'top10DropCount',
+        'emailAlertsEnabled', 'recipientEmail', 'updatedBy', 'updatedAt'
+      ])
+        && data.keys().hasOnly([
+          'id', 'trafficDropPct', 'rankDropPositions', 'top10DropCount',
+          'emailAlertsEnabled', 'recipientEmail', 'updatedBy', 'updatedAt'
+        ])
+        && data.id == 'default'
+        && data.trafficDropPct is number && data.trafficDropPct >= 5 && data.trafficDropPct <= 90
+        && data.rankDropPositions is number && data.rankDropPositions >= 1 && data.rankDropPositions <= 50
+        && data.top10DropCount is int && data.top10DropCount >= 1 && data.top10DropCount <= 100
+        && data.emailAlertsEnabled is bool
+        && data.recipientEmail is string && data.recipientEmail.size() <= 200
+        && (data.recipientEmail == '' || isValidEmail(data.recipientEmail))
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSeoDropAlert(data) {
+      return data.keys().hasAll([
+        'id', 'dedupeKey', 'severity', 'metricType', 'status',
+        'title', 'message', 'previousValue', 'currentValue', 'deltaLabel',
+        'detectedBy', 'createdAt', 'updatedAt'
+      ])
+        && data.keys().hasOnly([
+          'id', 'dedupeKey', 'severity', 'metricType', 'status',
+          'title', 'message', 'articleId', 'articleTitle', 'periodLabel',
+          'previousValue', 'currentValue', 'deltaLabel', 'emailSentAt',
+          'detectedBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.dedupeKey is string && data.dedupeKey.size() >= 1 && data.dedupeKey.size() <= 160
+        && data.severity is string && data.severity in ['critical', 'warning']
+        && data.metricType is string && data.metricType in ['traffic', 'impressions', 'position', 'keyword-tier', 'seo-score']
+        && data.status is string && data.status in ['active', 'acknowledged', 'resolved']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 600
+        && (!('articleId' in data) || (data.articleId is string && data.articleId.size() <= 128))
+        && (!('articleTitle' in data) || (data.articleTitle is string && data.articleTitle.size() <= 240))
+        && (!('periodLabel' in data) || (data.periodLabel is string && data.periodLabel.size() <= 80))
+        && data.previousValue is number && data.previousValue >= 0
+        && data.currentValue is number && data.currentValue >= 0
+        && data.deltaLabel is string && data.deltaLabel.size() <= 60
+        && (!('emailSentAt' in data) || (data.emailSentAt is string && data.emailSentAt.size() <= 64))
+        && isValidId(data.detectedBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSeoCompetitor(data) {
+      return data.keys().hasAll(['id', 'name', 'domain', 'recordedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'domain', 'niche', 'recordedBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.domain is string && data.domain.size() >= 3 && data.domain.size() <= 160
+        && (!('niche' in data) || (data.niche is string && data.niche.size() <= 120))
+        && isValidId(data.recordedBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSeoCompetitorRanking(data) {
+      return data.keys().hasAll([
+        'id', 'keyword', 'competitorId', 'competitorName', 'competitorDomain',
+        'ourPosition', 'competitorPosition', 'monthlyVolume', 'checkedDate',
+        'recordedBy', 'createdAt', 'updatedAt'
+      ])
+        && data.keys().hasOnly([
+          'id', 'keyword', 'competitorId', 'competitorName', 'competitorDomain',
+          'ourPosition', 'competitorPosition', 'ourUrl', 'competitorUrl',
+          'monthlyVolume', 'notes', 'checkedDate', 'recordedBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.keyword is string && data.keyword.size() >= 1 && data.keyword.size() <= 160
+        && isValidId(data.competitorId)
+        && data.competitorName is string && data.competitorName.size() >= 1 && data.competitorName.size() <= 100
+        && data.competitorDomain is string && data.competitorDomain.size() >= 3 && data.competitorDomain.size() <= 160
+        && data.ourPosition is number && data.ourPosition >= 0 && data.ourPosition <= 100
+        && data.competitorPosition is number && data.competitorPosition >= 0 && data.competitorPosition <= 100
+        && (!('ourUrl' in data) || (data.ourUrl is string && data.ourUrl.size() <= 600))
+        && (!('competitorUrl' in data) || (data.competitorUrl is string && data.competitorUrl.size() <= 600))
+        && data.monthlyVolume is int && data.monthlyVolume >= 0 && data.monthlyVolume <= 10000000
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 300))
+        && data.checkedDate is string && data.checkedDate.size() >= 7 && data.checkedDate.size() <= 20
+        && isValidId(data.recordedBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
     }
 
     // =========================================================================
@@ -1208,6 +1331,135 @@ service cloud.firestore {
         && (isSuperAdmin() || isEditor());
       allow update: if false;
       allow delete: if isValidId(snapshotId) && isSuperAdmin();
+    }
+
+    match /seoMonthlyTrends/{monthKey} {
+      allow get: if isValidMonthKey(monthKey) && isTeamMember();
+      allow list: if isTeamMember();
+      allow create: if isVerifiedUser()
+        && isValidMonthKey(monthKey)
+        && isValidSeoMonthlyTrend(incoming())
+        && incoming().id == monthKey
+        && incoming().month == monthKey
+        && incoming().recordedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isSuperAdmin() || isEditor());
+      allow update: if isVerifiedUser()
+        && isValidMonthKey(monthKey)
+        && isValidSeoMonthlyTrend(incoming())
+        && incoming().id == existing().id
+        && incoming().month == existing().month
+        && incoming().recordedBy == request.auth.uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isSuperAdmin() || isEditor())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'organicClicks', 'impressions', 'avgPosition',
+          'top3Keywords', 'top10Keywords', 'top50Keywords',
+          'ctr', 'notes', 'source', 'recordedBy', 'updatedAt'
+        ]);
+      allow delete: if isValidMonthKey(monthKey) && isSuperAdmin();
+    }
+
+    match /seoAlertConfigs/{configId} {
+      allow get: if configId == 'default' && isTeamMember();
+      allow list: if isTeamMember();
+      allow create: if isVerifiedUser()
+        && configId == 'default'
+        && isValidSeoAlertConfig(incoming())
+        && incoming().id == 'default'
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && (isSuperAdmin() || isEditor());
+      allow update: if isVerifiedUser()
+        && configId == 'default'
+        && isValidSeoAlertConfig(incoming())
+        && incoming().id == existing().id
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && (isSuperAdmin() || isEditor())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'trafficDropPct', 'rankDropPositions', 'top10DropCount',
+          'emailAlertsEnabled', 'recipientEmail', 'updatedBy', 'updatedAt'
+        ]);
+      allow delete: if configId == 'default' && isSuperAdmin();
+    }
+
+    match /seoDropAlerts/{alertId} {
+      allow get: if isValidId(alertId) && isTeamMember();
+      allow list: if isTeamMember();
+      allow create: if isVerifiedUser()
+        && isValidId(alertId)
+        && isValidSeoDropAlert(incoming())
+        && incoming().id == alertId
+        && incoming().detectedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isSuperAdmin() || isEditor());
+      allow update: if isVerifiedUser()
+        && isValidId(alertId)
+        && isValidSeoDropAlert(incoming())
+        && incoming().id == existing().id
+        && incoming().dedupeKey == existing().dedupeKey
+        && incoming().detectedBy == existing().detectedBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isSuperAdmin() || isEditor())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'emailSentAt', 'updatedAt'
+        ]);
+      allow delete: if isValidId(alertId) && isSuperAdmin();
+    }
+
+    match /seoCompetitors/{competitorId} {
+      allow get: if isValidId(competitorId) && isTeamMember();
+      allow list: if isTeamMember();
+      allow create: if isVerifiedUser()
+        && isValidId(competitorId)
+        && isValidSeoCompetitor(incoming())
+        && incoming().id == competitorId
+        && incoming().recordedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isSuperAdmin() || isEditor());
+      allow update: if isVerifiedUser()
+        && isValidId(competitorId)
+        && isValidSeoCompetitor(incoming())
+        && incoming().id == existing().id
+        && incoming().recordedBy == request.auth.uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isSuperAdmin() || isEditor())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'domain', 'niche', 'recordedBy', 'updatedAt']);
+      allow delete: if isValidId(competitorId) && (isSuperAdmin() || isEditor());
+    }
+
+    match /seoCompetitorRankings/{rankingId} {
+      allow get: if isValidId(rankingId) && isTeamMember();
+      allow list: if isTeamMember();
+      allow create: if isVerifiedUser()
+        && isValidId(rankingId)
+        && isValidSeoCompetitorRanking(incoming())
+        && incoming().id == rankingId
+        && incoming().recordedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isSuperAdmin() || isEditor());
+      allow update: if isVerifiedUser()
+        && isValidId(rankingId)
+        && isValidSeoCompetitorRanking(incoming())
+        && incoming().id == existing().id
+        && incoming().recordedBy == request.auth.uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isSuperAdmin() || isEditor())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'keyword', 'competitorId', 'competitorName', 'competitorDomain',
+          'ourPosition', 'competitorPosition', 'ourUrl', 'competitorUrl',
+          'monthlyVolume', 'notes', 'checkedDate', 'recordedBy', 'updatedAt'
+        ]);
+      allow delete: if isValidId(rankingId) && (isSuperAdmin() || isEditor());
     }
   }
 }

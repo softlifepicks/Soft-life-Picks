@@ -2703,6 +2703,129 @@ async function startServer() {
     setInterval(tick, WEEKLY_CRON_POLL_MS).unref?.();
   }
 
+  app.get('/api/seo/alerts/email-status', async (req: Request, res: Response) => {
+    const actor = await verifyAuthorizedEditorOrAdmin(req);
+    if (!actor) {
+      res.status(401).json({ error: 'Authorized editor or admin sign-in required.' });
+      return;
+    }
+    res.json({
+      emailProviderConfigured: isEmailProviderConfigured(),
+    });
+  });
+
+  app.post('/api/seo/alerts/send-email', async (req: Request, res: Response) => {
+    const actor = await verifyAuthorizedEditorOrAdmin(req);
+    if (!actor) {
+      res.status(401).json({ error: 'Authorized editor or admin sign-in required.' });
+      return;
+    }
+
+    const recipient = typeof req.body?.recipient === 'string' ? req.body.recipient.trim() : '';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient) || recipient.length > 200) {
+      res.status(400).json({ error: 'A valid recipient email address is required.' });
+      return;
+    }
+
+    const rawAlerts = Array.isArray(req.body?.alerts) ? req.body.alerts : [];
+    const safeAlerts = rawAlerts
+      .filter((a: unknown): a is Record<string, unknown> => Boolean(a && typeof a === 'object'))
+      .slice(0, 20)
+      .map((a: Record<string, unknown>) => ({
+        severity: a.severity === 'critical' ? 'critical' : 'warning',
+        title: String(a.title || 'SEO Drop Alert').slice(0, 200),
+        message: String(a.message || '').slice(0, 600),
+        deltaLabel: String(a.deltaLabel || '').slice(0, 60),
+        articleTitle: typeof a.articleTitle === 'string' ? a.articleTitle.slice(0, 240) : '',
+      }));
+
+    if (safeAlerts.length === 0) {
+      res.status(400).json({ error: 'At least one drop alert is required to send an email.' });
+      return;
+    }
+
+    if (!isEmailProviderConfigured()) {
+      res.status(503).json({
+        error:
+          'Email delivery is not configured yet. Add RESEND_API_KEY in Settings > Secrets to enable automated alert emails. In-dashboard alerts remain active.',
+      });
+      return;
+    }
+
+    const apiKey = (process.env.RESEND_API_KEY || '').trim();
+    const fromEmail =
+      (process.env.SEO_DIGEST_FROM_EMAIL || '').trim() || 'SoftLifePicks SEO <seo@softlifepicks.com>';
+    const criticalCount = safeAlerts.filter((a: { severity: string }) => a.severity === 'critical').length;
+
+    const listHtml = safeAlerts
+      .map((a: { severity: string; title: string; message: string; deltaLabel: string; articleTitle: string }) => {
+        const badgeColor = a.severity === 'critical' ? '#9E3535' : '#6B4F1D';
+        const badgeBg = a.severity === 'critical' ? '#FDF2F2' : '#FFFBF2';
+        return `<li style="margin:0 0 12px;padding:12px;background:#FAF7F4;border:1px solid #EAE1D8;border-radius:10px;list-style:none;">
+          <div style="font-family:Arial,sans-serif;font-size:11px;font-weight:700;text-transform:uppercase;color:${badgeColor};display:inline-block;padding:2px 8px;background:${badgeBg};border-radius:4px;margin-bottom:6px;">${escapeDigestHtml(a.severity)}</div>
+          <div style="font-family:Arial,sans-serif;font-size:14px;font-weight:700;color:#34312F;">${escapeDigestHtml(a.title)}${a.deltaLabel ? ` <span style="color:${badgeColor};">(${escapeDigestHtml(a.deltaLabel)})</span>` : ''}</div>
+          ${a.articleTitle ? `<div style="font-family:Arial,sans-serif;font-size:12px;color:#6B645E;margin-top:2px;">Article: ${escapeDigestHtml(a.articleTitle)}</div>` : ''}
+          <div style="font-family:Arial,sans-serif;font-size:13px;color:#4a4643;margin-top:4px;line-height:1.5;">${escapeDigestHtml(a.message)}</div>
+        </li>`;
+      })
+      .join('');
+
+    const html = `<!doctype html><html><body style="font-family:Georgia,serif;background:#FAF7F4;margin:0;padding:24px;color:#34312F;">
+      <div style="max-width:600px;margin:0 auto;background:#FFFFFF;border:1px solid #EAE1D8;border-radius:16px;padding:28px;">
+        <p style="font-family:Arial,sans-serif;font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:#8C715B;margin:0 0 8px;">SoftLifePicks · Ranking &amp; Traffic Alert</p>
+        <h1 style="font-size:24px;margin:0 0 8px;color:#34312F;">${safeAlerts.length} SEO Drop Alert${safeAlerts.length === 1 ? '' : 's'} Detected</h1>
+        <p style="font-family:Arial,sans-serif;font-size:13px;color:#6B645E;margin:0 0 18px;">${criticalCount > 0 ? `${criticalCount} critical alert(s) require attention. ` : ''}Review affected articles inside Admin &rarr; SEO Command Center.</p>
+        <ul style="margin:0;padding:0;">${listHtml}</ul>
+      </div>
+    </body></html>`;
+
+    const textLines = [
+      `SoftLifePicks SEO Drop Alerts (${safeAlerts.length})`,
+      '',
+      ...safeAlerts.map(
+        (a: { severity: string; title: string; deltaLabel: string; articleTitle: string; message: string }) =>
+          `[${a.severity.toUpperCase()}] ${a.title} ${a.deltaLabel ? `(${a.deltaLabel})` : ''}${a.articleTitle ? ` - ${a.articleTitle}` : ''}\n${a.message}`
+      ),
+    ];
+
+    try {
+      const resp = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: fromEmail,
+          to: [recipient],
+          subject: `SoftLifePicks SEO Alert: ${safeAlerts.length} Ranking/Traffic Drop${safeAlerts.length === 1 ? '' : 's'} Detected`,
+          html,
+          text: textLines.join('\n'),
+        }),
+        signal: AbortSignal.timeout(10_000),
+      });
+
+      if (!resp.ok) {
+        const errText = await resp.text().catch(() => '');
+        res.status(502).json({
+          error: `Email delivery failed (HTTP ${resp.status}): ${errText.slice(0, 180)}`,
+        });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        sentAt: new Date().toISOString(),
+        alertCount: safeAlerts.length,
+        recipient,
+      });
+    } catch (err) {
+      res.status(502).json({
+        error: `Unable to send alert email: ${err instanceof Error ? err.message : 'network error'}`,
+      });
+    }
+  });
+
   app.get('/api/seo/digest/status', async (req: Request, res: Response) => {
     const actor = await verifyAuthorizedEditorOrAdmin(req);
     if (!actor) {
@@ -3239,6 +3362,157 @@ async function startServer() {
         error: `IndexNow submission failed: ${err instanceof Error ? err.message : 'network error'}`,
       });
     }
+  });
+
+  app.post('/api/seo/content-audit/check-links', async (req: Request, res: Response) => {
+    const actor = await verifyAuthorizedEditorOrAdmin(req);
+    if (!actor) {
+      res.status(401).json({ error: 'Authorized editor or admin sign-in required.' });
+      return;
+    }
+
+    const rawUrls = Array.isArray(req.body?.urls) ? req.body.urls : [];
+    const uniqueUrls: string[] = Array.from(
+      new Set(
+        rawUrls
+          .filter((u: unknown): u is string => typeof u === 'string' && u.trim().length > 0 && u.length <= 2000)
+          .map((u: string) => u.trim())
+      )
+    ).slice(0, 40) as string[];
+
+    if (uniqueUrls.length === 0) {
+      res.status(400).json({ error: 'Provide at least one external URL to verify.' });
+      return;
+    }
+
+    type LinkCheckOutcome = {
+      url: string;
+      status: 'ok' | 'broken' | 'bot-blocked' | 'blocked';
+      httpStatus: number | null;
+      detail: string;
+      finalUrl?: string;
+    };
+
+    const probeOneUrl = async (inputUrl: string): Promise<LinkCheckOutcome> => {
+      const checkSafe = await assertSafePublicUrl(inputUrl);
+      if ('error' in checkSafe) {
+        return {
+          url: inputUrl,
+          status: 'blocked',
+          httpStatus: null,
+          detail: checkSafe.error,
+        };
+      }
+
+      let currentUrl = checkSafe.url.toString();
+      const maxRedirects = 3;
+
+      const doRequest = async (target: string, method: 'HEAD' | 'GET') => {
+        return fetch(target, {
+          method,
+          redirect: 'manual',
+          headers: {
+            'User-Agent': 'SoftLifePicks-ContentAudit/1.0 (+https://softlifepicks.com)',
+            Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          },
+          signal: AbortSignal.timeout(6000),
+        });
+      };
+
+      try {
+        for (let hop = 0; hop <= maxRedirects; hop += 1) {
+          let resp: globalThis.Response;
+          try {
+            resp = await doRequest(currentUrl, 'HEAD');
+            if ([400, 403, 405, 501].includes(resp.status)) {
+              resp = await doRequest(currentUrl, 'GET');
+            }
+          } catch {
+            resp = await doRequest(currentUrl, 'GET');
+          }
+
+          if (resp.status >= 300 && resp.status < 400) {
+            const loc = resp.headers.get('location');
+            if (!loc) {
+              return {
+                url: inputUrl,
+                status: 'ok',
+                httpStatus: resp.status,
+                detail: `Redirect (${resp.status})`,
+                finalUrl: currentUrl,
+              };
+            }
+            const nextUrl = new URL(loc, currentUrl).toString();
+            const safeNext = await assertSafePublicUrl(nextUrl);
+            if ('error' in safeNext) {
+              return {
+                url: inputUrl,
+                status: 'blocked',
+                httpStatus: resp.status,
+                detail: `Redirect blocked: ${safeNext.error}`,
+              };
+            }
+            currentUrl = safeNext.url.toString();
+            continue;
+          }
+
+          if (resp.status >= 200 && resp.status < 300) {
+            return {
+              url: inputUrl,
+              status: 'ok',
+              httpStatus: resp.status,
+              detail: `HTTP ${resp.status} OK`,
+              finalUrl: currentUrl !== inputUrl ? currentUrl : undefined,
+            };
+          }
+
+          if (resp.status === 403 || resp.status === 429 || resp.status === 999 || resp.status === 503) {
+            return {
+              url: inputUrl,
+              status: 'bot-blocked',
+              httpStatus: resp.status,
+              detail: `HTTP ${resp.status} (site may block automated checks — verify manually)`,
+            };
+          }
+
+          return {
+            url: inputUrl,
+            status: 'broken',
+            httpStatus: resp.status,
+            detail: `HTTP ${resp.status} ${resp.statusText || 'Error'}`.trim(),
+          };
+        }
+
+        return {
+          url: inputUrl,
+          status: 'broken',
+          httpStatus: null,
+          detail: 'Too many redirects',
+        };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Connection failed';
+        const isTimeout = /timeout|abort/i.test(msg);
+        return {
+          url: inputUrl,
+          status: 'broken',
+          httpStatus: null,
+          detail: isTimeout ? 'Timed out after 6s' : `Unreachable: ${msg.slice(0, 90)}`,
+        };
+      }
+    };
+
+    const results: LinkCheckOutcome[] = [];
+    const concurrency = 5;
+    for (let i = 0; i < uniqueUrls.length; i += concurrency) {
+      const slice = uniqueUrls.slice(i, i + concurrency);
+      const batchOut = await Promise.all(slice.map((u) => probeOneUrl(u)));
+      results.push(...batchOut);
+    }
+
+    res.json({
+      checkedAt: new Date().toISOString(),
+      results,
+    });
   });
 
   app.get('/authors/:authorSlug/rss.xml', async (req: Request, res: Response) => {

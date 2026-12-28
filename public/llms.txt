@@ -1,0 +1,23 @@
+# SoftLifePicks
+
+> Soft, simple picks for a beautiful life — feminine lifestyle product reviews, curated beauty, effortless fashion, and serene home decor recommendations.
+
+## Primary Sections
+- [Home](https://softlifepicks.com/): Featured picks, category guides, and latest editorial reviews.
+- [Reviews](https://softlifepicks.com/reviews): In-depth hands-on product reviews with ratings, pros, cons, and buyer guidance.
+- [Beauty](https://softlifepicks.com/beauty): Skincare, haircare, and everyday beauty essentials.
+- [Fashion](https://softlifepicks.com/fashion): Capsule wardrobe staples, soft loungewear, and accessories.
+- [Home Decor](https://softlifepicks.com/home-decor): Calm bedroom, lighting, and living space upgrades.
+- [Blog](https://softlifepicks.com/blog): Lifestyle guides, seasonal edits, and routines.
+- [Authors](https://softlifepicks.com/authors): Editorial contributors and review standards.
+- [About](https://softlifepicks.com/about): Editorial mission and testing methodology.
+- [Contact](https://softlifepicks.com/contact): Reader and partnership inquiries.
+
+## Machine-Readable Discovery
+- [Sitemap](https://softlifepicks.com/sitemap.xml)
+- [Robots](https://softlifepicks.com/robots.txt)
+
+## Editorial & Disclosure
+- [Affiliate Disclosure](https://softlifepicks.com/affiliate-disclosure)
+- [Privacy Policy](https://softlifepicks.com/privacy-policy)
+- [Terms and Conditions](https://softlifepicks.com/terms-and-conditions)

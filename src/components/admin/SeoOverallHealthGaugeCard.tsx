@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   CheckCircle2,
@@ -11,6 +11,7 @@ import {
 import { validateArticleSchema } from '../../lib/seoAdvancedTools';
 import { analyzeKeywordDensity } from '../../lib/seoKeywordDensity';
 import type { Article, Category, GlobalSettingsData, Product, PublicAuthor } from '../../types/cms';
+import type { SeoHealthSnapshot } from '../../lib/seoDropAlerts';
 import { validateArticleMeta } from './SeoMetaValidatorCard';
 
 type TargetSeoTab = 'meta-validator' | 'schema' | 'keywords' | 'overview';
@@ -21,6 +22,10 @@ interface SeoOverallHealthGaugeCardProps {
   categories?: Category[];
   products?: Product[];
   authors?: PublicAuthor[];
+  healthAlertThreshold?: number;
+  healthAlertEnabled?: boolean;
+  onHealthSnapshotChange?: (snapshot: SeoHealthSnapshot) => void;
+  onJumpToAlerts?: () => void;
   onNavigateTab: (tab: TargetSeoTab) => void;
   onJumpToDensity?: () => void;
 }
@@ -98,6 +103,10 @@ export function SeoOverallHealthGaugeCard({
   categories = [],
   products = [],
   authors = [],
+  healthAlertThreshold = 85,
+  healthAlertEnabled = true,
+  onHealthSnapshotChange,
+  onJumpToAlerts,
   onNavigateTab,
   onJumpToDensity,
 }: SeoOverallHealthGaugeCardProps) {
@@ -350,6 +359,64 @@ export function SeoOverallHealthGaugeCard({
     return [...pillars].sort((a, b) => a.score - b.score)[0];
   }, [pillars]);
 
+  const lastEmittedSnapshotKeyRef = useRef<string>('');
+
+  const healthSnapshotPayload = useMemo<SeoHealthSnapshot>(
+    () => ({
+      overallScore,
+      pillars: [
+        {
+          label: 'Keyword Density',
+          score: keywordPillar.score,
+          summary: keywordPillar.summary,
+          detail: keywordPillar.detail,
+        },
+        {
+          label: 'Sitemaps & Indexing',
+          score: sitemapPillar.score,
+          summary: sitemapPillar.summary,
+          detail: sitemapPillar.detail,
+        },
+        {
+          label: 'Meta Tags',
+          score: metaPillar.score,
+          summary: metaPillar.summary,
+          detail: metaPillar.detail,
+        },
+        {
+          label: 'Schema Validation',
+          score: schemaPillar.score,
+          summary: schemaPillar.summary,
+          detail: schemaPillar.detail,
+        },
+      ],
+      lowestPillar: lowestPillar
+        ? {
+            label: lowestPillar.label,
+            score: lowestPillar.score,
+            summary: lowestPillar.summary,
+            detail: lowestPillar.detail,
+          }
+        : null,
+      isReady: sitemapProbe !== 'checking',
+    }),
+    [overallScore, keywordPillar, sitemapPillar, metaPillar, schemaPillar, lowestPillar, sitemapProbe]
+  );
+
+  const healthSnapshotKey = useMemo(
+    () => JSON.stringify(healthSnapshotPayload),
+    [healthSnapshotPayload]
+  );
+
+  useEffect(() => {
+    if (!onHealthSnapshotChange) return;
+    if (lastEmittedSnapshotKeyRef.current === healthSnapshotKey) return;
+    lastEmittedSnapshotKeyRef.current = healthSnapshotKey;
+    onHealthSnapshotChange(healthSnapshotPayload);
+  }, [onHealthSnapshotChange, healthSnapshotKey, healthSnapshotPayload]);
+
+  const isBelowThreshold = overallScore < healthAlertThreshold;
+
   // SVG semicircular arc math (radius = 86, circumference of half-circle = PI * r)
   const radius = 86;
   const semiCircumference = Math.PI * radius;
@@ -425,6 +492,23 @@ export function SeoOverallHealthGaugeCard({
           <p className="text-[11px] text-[#8A8078] mt-2 text-center">
             Evaluated across {published.length} published post{published.length === 1 ? '' : 's'}
           </p>
+          <button
+            type="button"
+            onClick={() => {
+              if (onJumpToAlerts) onJumpToAlerts();
+            }}
+            className={`mt-2 px-2.5 py-1 rounded-md border text-[10px] font-semibold transition-opacity hover:opacity-85 ${
+              onJumpToAlerts ? 'cursor-pointer' : 'cursor-default'
+            } ${
+              isBelowThreshold
+                ? 'bg-[#FDF2F2] border-[#F1D5D5] text-[#9E3535]'
+                : 'bg-[#F4F8F4] border-[#D4E4D4] text-[#2D5F36]'
+            }`}
+          >
+            {isBelowThreshold
+              ? `Below ${healthAlertThreshold} Threshold${healthAlertEnabled ? ' · Alert Active' : ''}`
+              : `Above ${healthAlertThreshold} Threshold${healthAlertEnabled ? ' · Monitoring On' : ''}`}
+          </button>
         </div>
 
         {/* Right: 4 Pillar Breakdown Cards */}

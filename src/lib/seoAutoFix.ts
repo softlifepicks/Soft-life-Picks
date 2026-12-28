@@ -1,6 +1,7 @@
 import { auth } from './firebase';
 import { saveArticle, saveCategory, saveProduct, saveSiteSetting } from './cmsService';
 import { resolveFeaturedImageAlt } from './seo';
+import { isProductReviewArticle } from './articleKind';
 import type {
   Article,
   Category,
@@ -427,3 +428,199 @@ export async function applySeoAutoFixProposals(input: {
 
   return { appliedMeta, appliedAlt, updatedDocs };
 }
+
+export type FlaggedReviewIssueReason =
+  | 'missing_meta'
+  | 'short_meta'
+  | 'long_meta'
+  | 'missing_featured_alt'
+  | 'missing_inline_alt';
+
+export interface FlaggedReviewTarget extends SeoAutoFixTarget {
+  article: Article;
+  reason: FlaggedReviewIssueReason;
+  currentValue: string;
+  previewImageUrl?: string;
+}
+
+export interface CollectFlaggedReviewsOptions {
+  reviewsOnly?: boolean;
+  includeLengthWarnings?: boolean;
+  includeDrafts?: boolean;
+}
+
+export function collectFlaggedReviewTargets(
+  articles: Article[],
+  options: CollectFlaggedReviewsOptions = {}
+): {
+  targets: FlaggedReviewTarget[];
+  flaggedArticleIds: Set<string>;
+  counts: {
+    articles: number;
+    metaMissing: number;
+    metaLength: number;
+    featuredAlt: number;
+    inlineAlt: number;
+  };
+} {
+  const {
+    reviewsOnly = true,
+    includeLengthWarnings = true,
+    includeDrafts = false,
+  } = options;
+
+  const targets: FlaggedReviewTarget[] = [];
+  const flaggedArticleIds = new Set<string>();
+  let metaMissing = 0;
+  let metaLength = 0;
+  let featuredAlt = 0;
+  let inlineAlt = 0;
+
+  for (const art of articles) {
+    if (!includeDrafts && art.status !== 'published') continue;
+    if (reviewsOnly && !isProductReviewArticle(art)) continue;
+
+    const label = art.title || art.slug || art.id;
+    const plainBody = stripHtmlForContext(art.content || '');
+    const contextSummary = [
+      art.productName ? `Product: ${art.productName}.` : '',
+      art.shortDescription,
+      art.summary,
+      art.productOverview,
+      art.finalVerdict,
+      plainBody,
+    ]
+      .filter((s): s is string => Boolean(s && s.trim()))
+      .join(' ')
+      .slice(0, 850);
+
+    const rawMeta = (art.metaDescription || '').trim();
+    if (!art.noIndex) {
+      if (!rawMeta) {
+        targets.push({
+          id: `article:${art.id}:meta-desc`,
+          kind: 'meta_description',
+          field: 'article_meta_description',
+          entityType: 'article',
+          entityId: art.id,
+          entityLabel: label,
+          title: art.seoTitle || label,
+          context:
+            contextSummary ||
+            `Product review article in category ${art.categorySlug || 'lifestyle'} on SoftLifePicks.`,
+          article: art,
+          reason: 'missing_meta',
+          currentValue: '',
+          previewImageUrl: (art.featuredImage || '').trim() || undefined,
+        });
+        flaggedArticleIds.add(art.id);
+        metaMissing += 1;
+      } else if (includeLengthWarnings && rawMeta.length < 110) {
+        targets.push({
+          id: `article:${art.id}:meta-desc`,
+          kind: 'meta_description',
+          field: 'article_meta_description',
+          entityType: 'article',
+          entityId: art.id,
+          entityLabel: label,
+          title: art.seoTitle || label,
+          context:
+            contextSummary ||
+            `Current meta description (${rawMeta.length} chars): "${rawMeta}".`,
+          article: art,
+          reason: 'short_meta',
+          currentValue: rawMeta,
+          previewImageUrl: (art.featuredImage || '').trim() || undefined,
+        });
+        flaggedArticleIds.add(art.id);
+        metaLength += 1;
+      } else if (includeLengthWarnings && rawMeta.length > 160) {
+        targets.push({
+          id: `article:${art.id}:meta-desc`,
+          kind: 'meta_description',
+          field: 'article_meta_description',
+          entityType: 'article',
+          entityId: art.id,
+          entityLabel: label,
+          title: art.seoTitle || label,
+          context:
+            contextSummary ||
+            `Current meta description (${rawMeta.length} chars): "${rawMeta}".`,
+          article: art,
+          reason: 'long_meta',
+          currentValue: rawMeta,
+          previewImageUrl: (art.featuredImage || '').trim() || undefined,
+        });
+        flaggedArticleIds.add(art.id);
+        metaLength += 1;
+      }
+    }
+
+    const explicitFeaturedAlt = (art.featuredImageAlt || '').trim();
+    const featuredSrc = (art.featuredImage || '').trim();
+    if (featuredSrc && !explicitFeaturedAlt) {
+      targets.push({
+        id: `article:${art.id}:featured-alt`,
+        kind: 'alt_text',
+        field: 'article_featured_alt',
+        entityType: 'article',
+        entityId: art.id,
+        entityLabel: label,
+        title: art.productName ? `${art.productName} — ${label}` : label,
+        context: (art.shortDescription || art.summary || plainBody).slice(0, 420),
+        imageHint: extractImageFilenameHint(featuredSrc),
+        article: art,
+        reason: 'missing_featured_alt',
+        currentValue: '',
+        previewImageUrl: featuredSrc,
+      });
+      flaggedArticleIds.add(art.id);
+      featuredAlt += 1;
+    }
+
+    if ((art.content || '').trim() && typeof DOMParser !== 'undefined') {
+      const doc = new DOMParser().parseFromString(art.content || '', 'text/html');
+      const imgs = Array.from(doc.querySelectorAll('img'));
+      imgs.forEach((img, idx) => {
+        const src = (img.getAttribute('src') || '').trim();
+        const alt = (img.getAttribute('alt') || '').trim();
+        if (!src || alt) return;
+        const nearbyText = (img.closest('figure,p,div')?.textContent || '')
+          .replace(/\s+/g, ' ')
+          .trim();
+        targets.push({
+          id: `article:${art.id}:inline-alt:${idx}`,
+          kind: 'alt_text',
+          field: 'article_inline_alt',
+          entityType: 'article',
+          entityId: art.id,
+          entityLabel: `${label} (inline #${idx + 1})`,
+          title: art.productName ? `${art.productName} — ${label}` : label,
+          context: (nearbyText || art.shortDescription || plainBody).slice(0, 360),
+          imageHint: extractImageFilenameHint(src),
+          inlineImgIndex: idx,
+          inlineImgSrc: src,
+          article: art,
+          reason: 'missing_inline_alt',
+          currentValue: '',
+          previewImageUrl: src,
+        });
+        flaggedArticleIds.add(art.id);
+        inlineAlt += 1;
+      });
+    }
+  }
+
+  return {
+    targets,
+    flaggedArticleIds,
+    counts: {
+      articles: flaggedArticleIds.size,
+      metaMissing,
+      metaLength,
+      featuredAlt,
+      inlineAlt,
+    },
+  };
+}
+

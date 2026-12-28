@@ -279,8 +279,8 @@
 
 @keyframes heroFadeUp {
   from {
-    opacity: 0;
-    transform: translateY(16px);
+    opacity: 1;
+    transform: translateY(10px);
   }
   to {
     opacity: 1;
@@ -290,8 +290,8 @@
 
 @keyframes heroActionsIn {
   from {
-    opacity: 0;
-    transform: translateY(12px) scale(0.985);
+    opacity: 1;
+    transform: translateY(8px);
   }
   to {
     opacity: 1;
@@ -300,19 +300,19 @@
 }
 
 .hero-enter-eyebrow {
-  animation: heroFadeUp 560ms var(--matte-ease) 0ms both;
+  animation: heroFadeUp 420ms var(--matte-ease) 0ms both;
 }
 
 .hero-enter-title {
-  animation: heroFadeUp 680ms var(--matte-ease) 90ms both;
+  animation: heroFadeUp 480ms var(--matte-ease) 0ms both;
 }
 
 .hero-enter-copy {
-  animation: heroFadeUp 620ms var(--matte-ease) 190ms both;
+  animation: heroFadeUp 520ms var(--matte-ease) 60ms both;
 }
 
 .hero-enter-actions {
-  animation: heroActionsIn 580ms var(--matte-ease) 290ms both;
+  animation: heroActionsIn 520ms var(--matte-ease) 100ms both;
 }
 
 .panel-transition {

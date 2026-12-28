@@ -5,10 +5,12 @@ import {
   ArrowRight,
   Bell,
   Code2,
+  Compass,
   ExternalLink,
   Eye,
   FileSearch,
   GitBranch,
+  Globe2,
   Layers,
   Link2,
   Pencil,
@@ -18,9 +20,11 @@ import {
   ShieldAlert,
   Sparkles,
   Table2,
+  Tag,
   Target,
   Trash2,
   Trophy,
+  Wand2,
   X,
 } from 'lucide-react';
 import {
@@ -50,6 +54,7 @@ import { SitemapViewerCard } from '../../components/admin/SitemapViewerCard';
 import { SeoSerpSocialLab } from '../../components/admin/SeoSerpSocialLab';
 import { SeoCannibalizationCard } from '../../components/admin/SeoCannibalizationCard';
 import { SeoSchemaValidatorCard } from '../../components/admin/SeoSchemaValidatorCard';
+import { SeoReviewSchemaTester } from '../../components/admin/SeoReviewSchemaTester';
 import { SeoArticleQuickEditModal } from '../../components/admin/SeoArticleQuickEditModal';
 import { SeoKeywordResearchTool } from '../../components/admin/SeoKeywordResearchTool';
 import { SeoAiContentGraderCard } from '../../components/admin/SeoAiContentGraderCard';
@@ -58,11 +63,18 @@ import { SeoMetaValidatorCard, validateArticleMeta } from '../../components/admi
 import { SitemapGeneratorSubmitterCard } from '../../components/admin/SitemapGeneratorSubmitterCard';
 import { SeoKeywordDensityChartCard } from '../../components/admin/SeoKeywordDensityChartCard';
 import { SeoHistoricalTrendsCard } from '../../components/admin/SeoHistoricalTrendsCard';
+import { Seo30DayTrendCard } from '../../components/admin/Seo30DayTrendCard';
 import { SeoDropAlertsCard } from '../../components/admin/SeoDropAlertsCard';
 import { SeoOverallHealthGaugeCard } from '../../components/admin/SeoOverallHealthGaugeCard';
 import { SeoContentAuditTool } from '../../components/admin/SeoContentAuditTool';
 import { SeoCompetitorComparisonTab } from '../../components/admin/SeoCompetitorComparisonTab';
+import { SeoKeywordGapTool } from '../../components/admin/SeoKeywordGapTool';
+import { SeoBacklinkMonitorTab } from '../../components/admin/SeoBacklinkMonitorTab';
+import { SeoBulkEditorTab } from '../../components/admin/SeoBulkEditorTab';
+import { SeoTagsManagerTab } from '../../components/admin/SeoTagsManagerTab';
+import { collectFlaggedReviewTargets } from '../../lib/seoAutoFix';
 import { runContentAudit } from '../../lib/seoContentAudit';
+import type { SeoAlertConfig, SeoHealthSnapshot } from '../../lib/seoDropAlerts';
 
 interface AdminSeoViewProps {
   globalSettings: GlobalSettingsData;
@@ -75,7 +87,7 @@ interface AdminSeoViewProps {
   onRefresh: () => Promise<void>;
 }
 
-type SeoTab = 'overview' | 'content-audit' | 'competitors' | 'ai-grader' | 'links' | 'meta-validator' | 'serp' | 'research' | 'keywords' | 'schema' | 'redirects' | 'matrix';
+type SeoTab = 'overview' | 'tags' | 'bulk-editor' | 'content-audit' | 'competitors' | 'keyword-gaps' | 'backlinks' | 'ai-grader' | 'links' | 'meta-validator' | 'serp' | 'research' | 'keywords' | 'schema' | 'redirects' | 'matrix';
 type MatrixFilter = 'all' | 'needs-work' | 'missing-meta' | 'missing-alt' | 'noindex' | 'conflicts';
 
 export function AdminSeoView({
@@ -110,9 +122,54 @@ export function AdminSeoView({
   const [matrixFilter, setMatrixFilter] = useState<MatrixFilter>('all');
   const [quickEditArticle, setQuickEditArticle] = useState<Article | null>(null);
   const [dropAlertCounts, setDropAlertCounts] = useState({ active: 0, critical: 0 });
+  const [lostBacklinksCount, setLostBacklinksCount] = useState(0);
+  const [activeTagsCount, setActiveTagsCount] = useState<number | null>(null);
+  const [healthSnapshot, setHealthSnapshot] = useState<SeoHealthSnapshot | null>(null);
+  const [healthAlertThreshold, setHealthAlertThreshold] = useState(85);
+  const [healthAlertEnabled, setHealthAlertEnabled] = useState(true);
+
+  const handleActiveTagsCountChange = useCallback((count: number) => {
+    setActiveTagsCount((prev) => (prev === count ? prev : count));
+  }, []);
 
   const handleAlertCountsChange = useCallback((activeCount: number, criticalCount: number) => {
-    setDropAlertCounts({ active: activeCount, critical: criticalCount });
+    setDropAlertCounts((prev) =>
+      prev.active === activeCount && prev.critical === criticalCount
+        ? prev
+        : { active: activeCount, critical: criticalCount }
+    );
+  }, []);
+
+  const handleAlertConfigChange = useCallback((cfg: SeoAlertConfig) => {
+    setHealthAlertThreshold((prev) =>
+      prev === cfg.healthScoreThreshold ? prev : cfg.healthScoreThreshold
+    );
+    setHealthAlertEnabled((prev) =>
+      prev === cfg.healthScoreEmailEnabled ? prev : cfg.healthScoreEmailEnabled
+    );
+  }, []);
+
+  const handleHealthSnapshotChange = useCallback((snap: SeoHealthSnapshot) => {
+    setHealthSnapshot((prev) => {
+      if (prev && JSON.stringify(prev) === JSON.stringify(snap)) return prev;
+      return snap;
+    });
+  }, []);
+
+  const handleJumpToAlerts = useCallback(() => {
+    document
+      .getElementById('seo-drop-alerts')
+      ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, []);
+
+  const handleJumpToDensity = useCallback(() => {
+    document
+      .getElementById('seo-keyword-density-chart')
+      ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, []);
+
+  const handleGaugeNavigateTab = useCallback((tab: SeoTab) => {
+    setActiveTab(tab);
   }, []);
 
   const loadRedirects = useCallback(async () => {
@@ -157,6 +214,14 @@ export function AdminSeoView({
   const contentAuditIssueCount = useMemo(() => {
     const res = runContentAudit(articles, new Map(), { reviewsOnly: true });
     return res.thinCount + res.missingAltArticleCount;
+  }, [articles]);
+
+  const bulkEditorFlaggedCount = useMemo(() => {
+    return collectFlaggedReviewTargets(articles, {
+      reviewsOnly: true,
+      includeLengthWarnings: true,
+      includeDrafts: false,
+    }).counts.articles;
   }, [articles]);
 
   const redirectIssueByRuleId = useMemo(() => {
@@ -314,6 +379,21 @@ export function AdminSeoView({
       badgeTone: contentAuditIssueCount > 0 ? 'warn' : 'neutral',
     },
     { id: 'competitors', label: 'Competitors', icon: Trophy },
+    { id: 'keyword-gaps', label: 'Keyword Gaps', icon: Compass },
+    {
+      id: 'backlinks',
+      label: 'Backlinks',
+      icon: Globe2,
+      badge: lostBacklinksCount || undefined,
+      badgeTone: lostBacklinksCount > 0 ? 'danger' : 'neutral',
+    },
+    {
+      id: 'bulk-editor',
+      label: 'Bulk AI Editor',
+      icon: Wand2,
+      badge: bulkEditorFlaggedCount || undefined,
+      badgeTone: bulkEditorFlaggedCount > 0 ? 'warn' : 'neutral',
+    },
     { id: 'ai-grader', label: 'AI Content Grader', icon: Sparkles },
     {
       id: 'links',
@@ -339,6 +419,13 @@ export function AdminSeoView({
       badgeTone: cannibalization.conflicts.some((c) => c.severity === 'high') ? 'danger' : 'warn',
     },
     { id: 'schema', label: 'Schema & Sitemap', icon: Code2 },
+    {
+      id: 'tags',
+      label: 'Site Tags & GA4',
+      icon: Tag,
+      badge: activeTagsCount && activeTagsCount > 0 ? activeTagsCount : undefined,
+      badgeTone: 'neutral',
+    },
     {
       id: 'redirects',
       label: 'Redirects & Settings',
@@ -470,12 +557,17 @@ export function AdminSeoView({
             categories={categories}
             products={products}
             authors={authors}
-            onNavigateTab={(tab) => setActiveTab(tab)}
-            onJumpToDensity={() => {
-              document
-                .getElementById('seo-keyword-density-chart')
-                ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            }}
+            healthAlertThreshold={healthAlertThreshold}
+            healthAlertEnabled={healthAlertEnabled}
+            onHealthSnapshotChange={handleHealthSnapshotChange}
+            onJumpToAlerts={handleJumpToAlerts}
+            onNavigateTab={handleGaugeNavigateTab}
+            onJumpToDensity={handleJumpToDensity}
+          />
+
+          <Seo30DayTrendCard
+            healthSnapshot={healthSnapshot}
+            targetScore={healthAlertThreshold}
           />
 
           {/* Quick Tool Jump Row */}
@@ -568,15 +660,17 @@ export function AdminSeoView({
                 <Code2 className="w-4 h-4" />
                 <ArrowRight className="w-3.5 h-3.5 text-[#8A8078]" />
               </div>
-              <p className="font-serif text-base font-semibold text-[#34312F]">Schema Validator</p>
+              <p className="font-serif text-base font-semibold text-[#34312F]">Schema Tester</p>
               <p className="text-xs text-[#6B645E]">
-                Inspect JSON-LD, Product/Review compliance, robots.txt &amp; sitemap.
+                Interactively edit, preview &amp; verify review JSON-LD, stars, pros/cons &amp; sitemaps.
               </p>
             </button>
           </div>
 
           <SeoDropAlertsCard
             articles={articles}
+            healthSnapshot={healthSnapshot}
+            onConfigChange={handleAlertConfigChange}
             onOpenArticleEditor={(id) => onEditArticle(id)}
             onActiveCountChange={handleAlertCountsChange}
           />
@@ -617,6 +711,38 @@ export function AdminSeoView({
       {/* TAB: Competitor Keyword Comparison */}
       {activeTab === 'competitors' && (
         <SeoCompetitorComparisonTab articles={articles} />
+      )}
+
+      {/* TAB: Automated Keyword Gap Analysis */}
+      {activeTab === 'keyword-gaps' && (
+        <SeoKeywordGapTool
+          articles={articles}
+          categories={categories}
+          onRefresh={onRefresh}
+          onOpenCompetitorsTab={() => setActiveTab('competitors')}
+        />
+      )}
+
+      {/* TAB: Backlink Monitor */}
+      {activeTab === 'backlinks' && (
+        <SeoBacklinkMonitorTab
+          articles={articles}
+          onEditArticle={(id) => onEditArticle(id)}
+          onLostCountChange={setLostBacklinksCount}
+        />
+      )}
+
+      {/* TAB: Bulk AI Meta & Alt-Text Editor */}
+      {activeTab === 'bulk-editor' && (
+        <SeoBulkEditorTab
+          articles={articles}
+          globalSettings={form}
+          products={products}
+          categories={categories}
+          canEditGlobal={canEditGlobal}
+          onRefresh={onRefresh}
+          onEditArticle={(id) => onEditArticle(id)}
+        />
       )}
 
       {/* TAB: AI Content Grader */}
@@ -674,6 +800,12 @@ export function AdminSeoView({
       {/* TAB: Schema & Sitemap */}
       {activeTab === 'schema' && (
         <div className="space-y-6">
+          <SeoReviewSchemaTester
+            articles={articles}
+            products={products}
+            globalSettings={form}
+            onEditArticle={(id) => onEditArticle(id)}
+          />
           <SeoSchemaValidatorCard
             articles={articles}
             products={products}
@@ -687,6 +819,14 @@ export function AdminSeoView({
           />
           <SitemapViewerCard articles={articles} />
         </div>
+      )}
+
+      {/* TAB: Site Tags & GA4 */}
+      {activeTab === 'tags' && (
+        <SeoTagsManagerTab
+          canEditGlobal={canEditGlobal}
+          onActiveTagsCountChange={handleActiveTagsCountChange}
+        />
       )}
 
       {/* TAB: Redirects & Settings */}

@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowUpDown,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -33,6 +34,7 @@ interface SeoContentAuditToolProps {
 }
 
 type AuditFilter = 'all' | 'issues' | 'thin' | 'alt' | 'broken' | 'bot-blocked';
+type AuditSort = 'issues-desc' | 'broken-desc' | 'alt-desc' | 'thin-asc' | 'words-desc' | 'title-asc';
 
 export function SeoContentAuditTool({
   articles,
@@ -41,6 +43,7 @@ export function SeoContentAuditTool({
 }: SeoContentAuditToolProps) {
   const [reviewsOnly, setReviewsOnly] = useState(true);
   const [filter, setFilter] = useState<AuditFilter>('all');
+  const [sortBy, setSortBy] = useState<AuditSort>('issues-desc');
   const [search, setSearch] = useState('');
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
 
@@ -64,7 +67,7 @@ export function SeoContentAuditTool({
 
   const visibleRows = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return audit.rows.filter((row) => {
+    const filtered = audit.rows.filter((row) => {
       if (filter === 'issues' && row.issueCount === 0) return false;
       if (filter === 'thin' && row.thinStatus === 'ok') return false;
       if (filter === 'alt' && row.missingAltIssues.length === 0) return false;
@@ -77,7 +80,40 @@ export function SeoContentAuditTool({
         row.externalUrls.some((u) => u.toLowerCase().includes(q))
       );
     });
-  }, [audit.rows, filter, search]);
+
+    return [...filtered].sort((a, b) => {
+      if (sortBy === 'broken-desc') {
+        return (
+          b.brokenUrls.length - a.brokenUrls.length ||
+          b.issueCount - a.issueCount ||
+          a.wordCount - b.wordCount
+        );
+      }
+      if (sortBy === 'alt-desc') {
+        return (
+          b.missingAltIssues.length - a.missingAltIssues.length ||
+          b.issueCount - a.issueCount ||
+          a.wordCount - b.wordCount
+        );
+      }
+      if (sortBy === 'thin-asc') {
+        return a.wordCount - b.wordCount || b.issueCount - a.issueCount;
+      }
+      if (sortBy === 'words-desc') {
+        return b.wordCount - a.wordCount || a.article.title.localeCompare(b.article.title);
+      }
+      if (sortBy === 'title-asc') {
+        return a.article.title.localeCompare(b.article.title);
+      }
+      // Default: 'issues-desc'
+      return (
+        b.issueCount - a.issueCount ||
+        b.brokenUrls.length - a.brokenUrls.length ||
+        b.missingAltIssues.length - a.missingAltIssues.length ||
+        a.wordCount - b.wordCount
+      );
+    });
+  }, [audit.rows, filter, sortBy, search]);
 
   const toggleExpand = (id: string) => {
     setExpandedIds((prev) => {
@@ -115,7 +151,10 @@ export function SeoContentAuditTool({
           blocked > 0 ? `, ${blocked} bot-blocked (verify manually)` : ''
         }.`
       );
-      if (broken > 0) setFilter('broken');
+      if (broken > 0) {
+        setFilter('broken');
+        setSortBy('broken-desc');
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to verify external links.');
     } finally {
@@ -242,9 +281,20 @@ export function SeoContentAuditTool({
         </div>
       )}
 
-      {/* KPI Strip */}
+      {/* KPI Strip (click cards to filter & sort directly) */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="bg-[#FAF7F4] border border-[#EAE1D8] rounded-xl px-4 py-3">
+        <button
+          type="button"
+          onClick={() => {
+            setFilter('all');
+            setSortBy('issues-desc');
+          }}
+          className={`text-left border rounded-xl px-4 py-3 transition-colors cursor-pointer ${
+            filter === 'all'
+              ? 'bg-[#FAF7F4] border-[#C9A98F]'
+              : 'bg-[#FAF7F4] border-[#EAE1D8] hover:border-[#C9A98F]'
+          }`}
+        >
           <p className="text-[11px] uppercase tracking-wider text-[#7B736C]">
             {reviewsOnly ? 'Reviews Scanned' : 'Posts Scanned'}
           </p>
@@ -255,9 +305,20 @@ export function SeoContentAuditTool({
             {audit.uniqueExternalUrls.length} unique external link
             {audit.uniqueExternalUrls.length === 1 ? '' : 's'}
           </p>
-        </div>
+        </button>
 
-        <div className="bg-[#FAF7F4] border border-[#EAE1D8] rounded-xl px-4 py-3">
+        <button
+          type="button"
+          onClick={() => {
+            setFilter('thin');
+            setSortBy('thin-asc');
+          }}
+          className={`text-left border rounded-xl px-4 py-3 transition-colors cursor-pointer ${
+            filter === 'thin'
+              ? 'bg-[#FFFBF2] border-[#D9B978]'
+              : 'bg-[#FAF7F4] border-[#EAE1D8] hover:border-[#D9B978]'
+          }`}
+        >
           <p className="text-[11px] uppercase tracking-wider text-[#7B736C]">Thin Content</p>
           <p
             className={`font-serif text-2xl font-semibold mt-0.5 tabular-nums ${
@@ -269,9 +330,20 @@ export function SeoContentAuditTool({
           <p className="text-[10px] text-[#8A8078] mt-0.5 tabular-nums">
             {audit.criticalThinCount} under 300 words
           </p>
-        </div>
+        </button>
 
-        <div className="bg-[#FAF7F4] border border-[#EAE1D8] rounded-xl px-4 py-3">
+        <button
+          type="button"
+          onClick={() => {
+            setFilter('alt');
+            setSortBy('alt-desc');
+          }}
+          className={`text-left border rounded-xl px-4 py-3 transition-colors cursor-pointer ${
+            filter === 'alt'
+              ? 'bg-[#FDF2F2] border-[#E5B8B8]'
+              : 'bg-[#FAF7F4] border-[#EAE1D8] hover:border-[#E5B8B8]'
+          }`}
+        >
           <p className="text-[11px] uppercase tracking-wider text-[#7B736C]">Missing Alt Text</p>
           <p
             className={`font-serif text-2xl font-semibold mt-0.5 tabular-nums ${
@@ -284,9 +356,20 @@ export function SeoContentAuditTool({
             Across {audit.missingAltArticleCount} article
             {audit.missingAltArticleCount === 1 ? '' : 's'}
           </p>
-        </div>
+        </button>
 
-        <div className="bg-[#FAF7F4] border border-[#EAE1D8] rounded-xl px-4 py-3">
+        <button
+          type="button"
+          onClick={() => {
+            setFilter('broken');
+            setSortBy('broken-desc');
+          }}
+          className={`text-left border rounded-xl px-4 py-3 transition-colors cursor-pointer ${
+            filter === 'broken'
+              ? 'bg-[#FDF2F2] border-[#E5B8B8]'
+              : 'bg-[#FAF7F4] border-[#EAE1D8] hover:border-[#E5B8B8]'
+          }`}
+        >
           <p className="text-[11px] uppercase tracking-wider text-[#7B736C]">Broken External Links</p>
           <p
             className={`font-serif text-2xl font-semibold mt-0.5 tabular-nums ${
@@ -306,11 +389,11 @@ export function SeoContentAuditTool({
                 : `Checked ${new Date(lastScannedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
               : 'Click “Check External Links”'}
           </p>
-        </div>
+        </button>
       </div>
 
-      {/* Filters & Search */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+      {/* Filters, Sort & Search */}
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-1.5">
           {(
             [
@@ -319,9 +402,9 @@ export function SeoContentAuditTool({
                 id: 'issues',
                 label: `Has Issues (${audit.rows.filter((r) => r.issueCount > 0).length})`,
               },
-              { id: 'thin', label: `Thin Content (${audit.thinCount})` },
-              { id: 'alt', label: `Missing Alt (${audit.missingAltArticleCount})` },
               { id: 'broken', label: `Broken Links (${audit.articlesWithBrokenLinks})` },
+              { id: 'alt', label: `Missing Alt (${audit.missingAltArticleCount})` },
+              { id: 'thin', label: `Thin Content (${audit.thinCount})` },
               {
                 id: 'bot-blocked',
                 label: `Bot-Blocked (${audit.rows.filter((r) => r.botBlockedUrls.length > 0).length})`,
@@ -331,7 +414,12 @@ export function SeoContentAuditTool({
             <button
               key={f.id}
               type="button"
-              onClick={() => setFilter(f.id)}
+              onClick={() => {
+                setFilter(f.id);
+                if (f.id === 'broken') setSortBy('broken-desc');
+                else if (f.id === 'alt') setSortBy('alt-desc');
+                else if (f.id === 'thin') setSortBy('thin-asc');
+              }}
               className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
                 filter === f.id
                   ? 'bg-[#34312F] border-[#34312F] text-white'
@@ -343,25 +431,45 @@ export function SeoContentAuditTool({
           ))}
         </div>
 
-        <div className="relative">
-          <Search className="w-3.5 h-3.5 text-[#8A8078] absolute left-2.5 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search article or URL..."
-            className="pl-8 pr-7 py-1.5 bg-[#FAF7F4] border border-[#DFD5CA] rounded-lg text-xs w-52 focus:outline-none focus:border-[#A56572]"
-          />
-          {search && (
-            <button
-              type="button"
-              onClick={() => setSearch('')}
-              aria-label="Clear search"
-              className="p-0.5 text-[#8A8078] hover:text-[#34312F] absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer"
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <label className="inline-flex items-center gap-1.5 bg-[#FAF7F4] border border-[#DFD5CA] rounded-lg px-2.5 py-1 text-xs text-[#5E5751]">
+            <ArrowUpDown className="w-3.5 h-3.5 text-[#8A8078] shrink-0" />
+            <span className="sr-only">Sort audit results</span>
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as AuditSort)}
+              aria-label="Sort audit results"
+              className="bg-transparent text-xs font-medium text-[#34312F] focus:outline-none cursor-pointer pr-1 py-0.5"
             >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          )}
+              <option value="issues-desc">Most Issues</option>
+              <option value="broken-desc">Broken Links (High → Low)</option>
+              <option value="alt-desc">Missing Alt Text (High → Low)</option>
+              <option value="thin-asc">Thin Content (Fewest Words)</option>
+              <option value="words-desc">Word Count (High → Low)</option>
+              <option value="title-asc">Title (A → Z)</option>
+            </select>
+          </label>
+
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-[#8A8078] absolute left-2.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search article or URL..."
+              className="pl-8 pr-7 py-1.5 bg-[#FAF7F4] border border-[#DFD5CA] rounded-lg text-xs w-52 focus:outline-none focus:border-[#A56572]"
+            />
+            {search && (
+              <button
+                type="button"
+                onClick={() => setSearch('')}
+                aria-label="Clear search"
+                className="p-0.5 text-[#8A8078] hover:text-[#34312F] absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
         </div>
       </div>
 

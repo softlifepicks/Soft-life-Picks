@@ -16,7 +16,8 @@ import { ThemeProvider } from './context/ThemeContext';
 import { WishlistProvider } from './context/WishlistContext';
 import { QuickViewProvider } from './context/QuickViewContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { inferImageMimeType } from './lib/imageFormats';
+import { SiteTagsInjector } from './components/SiteTagsInjector';
+import { extractFileExtension } from './lib/imageFormats';
 import { isSafeHttpUrl } from './lib/seo';
 import { smoothScrollToHash, smoothScrollToTop } from './lib/smoothScroll';
 import {
@@ -142,37 +143,105 @@ function RedirectMonitor() {
 const DEFAULT_FAVICON_URL = '/assets/aistudio/SITE_FEVICON_85313967.png';
 const DEFAULT_APPLE_TOUCH_ICON_URL = '/apple-touch-icon.png';
 
+const FAVICON_MIME_BY_EXT: Record<string, string> = {
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.gif': 'image/gif',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.avif': 'image/avif',
+};
+
+function getExplicitFaviconMimeType(url: string): string | undefined {
+  const ext = extractFileExtension(url);
+  return ext ? FAVICON_MIME_BY_EXT[ext] : undefined;
+}
+
+function resolveHref(url: string): string {
+  try {
+    return new URL(url, window.location.origin).href;
+  } catch {
+    return url;
+  }
+}
+
+function applyFaviconLinks(
+  faviconUrl: string,
+  appleTouchUrl: string,
+  isDefault: boolean
+) {
+  const mimeType = getExplicitFaviconMimeType(faviconUrl);
+  const targetIconHref = resolveHref(faviconUrl);
+  const targetAppleHref = resolveHref(appleTouchUrl);
+
+  const setLink = (rel: string, href: string, resolvedHref: string, type?: string, sizes?: string) => {
+    let link = document.querySelector<HTMLLinkElement>(`link[rel="${rel}"]`);
+    if (!link) {
+      link = document.createElement('link');
+      link.rel = rel;
+      document.head.appendChild(link);
+    }
+
+    // Avoid mutating <link> when it already points to the exact same icon,
+    // which prevents browsers from clearing/flashing the tab logo mid-load.
+    if (link.href !== resolvedHref) {
+      link.href = href;
+    }
+
+    if (type) {
+      if (link.type !== type) link.type = type;
+    } else if (link.hasAttribute('type')) {
+      link.removeAttribute('type');
+    }
+
+    if (sizes) {
+      if (link.getAttribute('sizes') !== sizes) link.setAttribute('sizes', sizes);
+    } else if (!isDefault && link.hasAttribute('sizes')) {
+      link.removeAttribute('sizes');
+    }
+  };
+
+  setLink('icon', faviconUrl, targetIconHref, mimeType, isDefault ? '48x48' : undefined);
+  setLink('shortcut icon', faviconUrl, targetIconHref, mimeType);
+  setLink('apple-touch-icon', appleTouchUrl, targetAppleHref, undefined, isDefault ? '500x500' : undefined);
+}
+
 function FaviconSync() {
   const { globalSettings } = useSiteData();
   const customFaviconUrl = globalSettings.faviconUrl?.trim() || '';
   const hasCustomFavicon =
     Boolean(customFaviconUrl) &&
     isSafeHttpUrl(customFaviconUrl) &&
-    customFaviconUrl !== DEFAULT_FAVICON_URL;
-  const faviconUrl = hasCustomFavicon ? customFaviconUrl : DEFAULT_FAVICON_URL;
-  const appleTouchUrl = hasCustomFavicon ? customFaviconUrl : DEFAULT_APPLE_TOUCH_ICON_URL;
+    customFaviconUrl !== DEFAULT_FAVICON_URL &&
+    resolveHref(customFaviconUrl) !== resolveHref(DEFAULT_FAVICON_URL);
 
   useEffect(() => {
-    const mimeType = inferImageMimeType(faviconUrl);
-    const setLink = (rel: string, href: string, type?: string) => {
-      let link = document.querySelector<HTMLLinkElement>(`link[rel="${rel}"]`);
-      if (!link) {
-        link = document.createElement('link');
-        link.rel = rel;
-        document.head.appendChild(link);
-      }
-      link.href = href;
-      if (type) {
-        link.type = type;
-      } else {
-        link.removeAttribute('type');
-      }
-    };
+    if (!hasCustomFavicon) {
+      applyFaviconLinks(DEFAULT_FAVICON_URL, DEFAULT_APPLE_TOUCH_ICON_URL, true);
+      return;
+    }
 
-    setLink('icon', faviconUrl, mimeType);
-    setLink('shortcut icon', faviconUrl, mimeType);
-    setLink('apple-touch-icon', appleTouchUrl);
-  }, [faviconUrl, appleTouchUrl]);
+    // Verify the custom favicon actually loads before swapping out the working default tab logo.
+    let cancelled = false;
+    const probe = new Image();
+    probe.onload = () => {
+      if (cancelled || probe.naturalWidth <= 0) return;
+      applyFaviconLinks(customFaviconUrl, customFaviconUrl, false);
+    };
+    probe.onerror = () => {
+      if (cancelled) return;
+      applyFaviconLinks(DEFAULT_FAVICON_URL, DEFAULT_APPLE_TOUCH_ICON_URL, true);
+    };
+    probe.src = customFaviconUrl;
+
+    return () => {
+      cancelled = true;
+      probe.onload = null;
+      probe.onerror = null;
+    };
+  }, [hasCustomFavicon, customFaviconUrl]);
 
   return null;
 }
@@ -204,6 +273,7 @@ export default function App() {
                   <ScrollToTop />
                   <RedirectMonitor />
                   <FaviconSync />
+                  <SiteTagsInjector />
                   <Suspense fallback={<RouteLoadingFallback />}>
                     <Routes>
                       <Route path="/" element={<HomePage />} />

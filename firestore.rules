@@ -28,6 +28,10 @@ service cloud.firestore {
       return monthKey is string && monthKey.size() == 7 && monthKey.matches('^[0-9]{4}-(0[1-9]|1[0-2])$');
     }
 
+    function isValidDateKey(dateKey) {
+      return dateKey is string && dateKey.size() == 10 && dateKey.matches('^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$');
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -604,7 +608,9 @@ service cloud.firestore {
       ])
         && data.keys().hasOnly([
           'id', 'trafficDropPct', 'rankDropPositions', 'top10DropCount',
-          'emailAlertsEnabled', 'recipientEmail', 'updatedBy', 'updatedAt'
+          'emailAlertsEnabled', 'recipientEmail',
+          'healthScoreThreshold', 'healthScoreEmailEnabled', 'editorEmails',
+          'updatedBy', 'updatedAt'
         ])
         && data.id == 'default'
         && data.trafficDropPct is number && data.trafficDropPct >= 5 && data.trafficDropPct <= 90
@@ -613,6 +619,9 @@ service cloud.firestore {
         && data.emailAlertsEnabled is bool
         && data.recipientEmail is string && data.recipientEmail.size() <= 200
         && (data.recipientEmail == '' || isValidEmail(data.recipientEmail))
+        && (!('healthScoreThreshold' in data) || (data.healthScoreThreshold is number && data.healthScoreThreshold >= 1 && data.healthScoreThreshold <= 100))
+        && (!('healthScoreEmailEnabled' in data) || data.healthScoreEmailEnabled is bool)
+        && (!('editorEmails' in data) || (data.editorEmails is string && data.editorEmails.size() <= 600))
         && isValidId(data.updatedBy)
         && data.updatedAt is timestamp;
     }
@@ -683,6 +692,140 @@ service cloud.firestore {
         && data.monthlyVolume is int && data.monthlyVolume >= 0 && data.monthlyVolume <= 10000000
         && (!('notes' in data) || (data.notes is string && data.notes.size() <= 300))
         && data.checkedDate is string && data.checkedDate.size() >= 7 && data.checkedDate.size() <= 20
+        && isValidId(data.recordedBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSeoKeywordGap(data) {
+      return data.keys().hasAll([
+        'id', 'keyword', 'category', 'intent', 'priority',
+        'suggestedFormat', 'suggestedTitle', 'rationale', 'status',
+        'source', 'difficulty', 'opportunityScore', 'volumeLabel',
+        'recordedBy', 'createdAt', 'updatedAt'
+      ])
+        && data.keys().hasOnly([
+          'id', 'keyword', 'category', 'intent', 'priority',
+          'suggestedFormat', 'suggestedTitle', 'rationale', 'status',
+          'source', 'difficulty', 'opportunityScore', 'volumeLabel',
+          'assignedArticleId', 'assignedArticleTitle',
+          'recordedBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.keyword is string && data.keyword.size() >= 2 && data.keyword.size() <= 160
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 80
+        && data.intent is string && data.intent in ['Commercial', 'Transactional', 'Informational']
+        && data.priority is string && data.priority in ['High', 'Medium', 'Low']
+        && data.suggestedFormat is string && data.suggestedFormat.size() >= 1 && data.suggestedFormat.size() <= 80
+        && data.suggestedTitle is string && data.suggestedTitle.size() >= 1 && data.suggestedTitle.size() <= 200
+        && data.rationale is string && data.rationale.size() >= 1 && data.rationale.size() <= 400
+        && data.status is string && data.status in ['saved', 'planned', 'assigned', 'dismissed']
+        && data.source is string && data.source in ['ai', 'competitor', 'manual']
+        && data.difficulty is number && data.difficulty >= 0 && data.difficulty <= 100
+        && data.opportunityScore is number && data.opportunityScore >= 0 && data.opportunityScore <= 100
+        && data.volumeLabel is string && data.volumeLabel.size() <= 60
+        && (!('assignedArticleId' in data) || (data.assignedArticleId is string && data.assignedArticleId.size() <= 128))
+        && (!('assignedArticleTitle' in data) || (data.assignedArticleTitle is string && data.assignedArticleTitle.size() <= 240))
+        && isValidId(data.recordedBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSeoDailySnapshot(data) {
+      return data.keys().hasAll([
+        'id', 'date', 'seoScore', 'keywordScore', 'metaScore', 'schemaScore',
+        'sitemapScore', 'googleTraffic', 'totalViews', 'source',
+        'recordedBy', 'createdAt', 'updatedAt'
+      ])
+        && data.keys().hasOnly([
+          'id', 'date', 'seoScore', 'keywordScore', 'metaScore', 'schemaScore',
+          'sitemapScore', 'googleTraffic', 'totalViews', 'source',
+          'recordedBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidDateKey(data.id)
+        && isValidDateKey(data.date)
+        && data.id == data.date
+        && data.seoScore is number && data.seoScore >= 0 && data.seoScore <= 100
+        && data.keywordScore is number && data.keywordScore >= 0 && data.keywordScore <= 100
+        && data.metaScore is number && data.metaScore >= 0 && data.metaScore <= 100
+        && data.schemaScore is number && data.schemaScore >= 0 && data.schemaScore <= 100
+        && data.sitemapScore is number && data.sitemapScore >= 0 && data.sitemapScore <= 100
+        && data.googleTraffic is int && data.googleTraffic >= 0 && data.googleTraffic <= 100000000
+        && data.totalViews is int && data.totalViews >= 0 && data.totalViews <= 1000000000
+        && data.source is string && data.source in ['auto', 'manual']
+        && isValidId(data.recordedBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSeoBacklink(data) {
+      return data.keys().hasAll([
+        'id', 'referringDomain', 'sourceUrl', 'targetUrl', 'linkRel', 'status',
+        'firstSeenDate', 'lastCheckedAt', 'lastSeenAt', 'lostAt', 'httpStatus',
+        'lastCheckDetail', 'source', 'recordedBy', 'createdAt', 'updatedAt'
+      ])
+        && data.keys().hasOnly([
+          'id', 'referringDomain', 'sourceUrl', 'targetUrl', 'articleId', 'articleTitle',
+          'anchorText', 'linkRel', 'status', 'firstSeenDate', 'lastCheckedAt', 'lastSeenAt',
+          'lostAt', 'httpStatus', 'lastCheckDetail', 'source', 'notes',
+          'recordedBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.referringDomain is string && data.referringDomain.size() >= 3 && data.referringDomain.size() <= 160
+        && data.sourceUrl is string && data.sourceUrl.size() >= 8 && data.sourceUrl.size() <= 600
+        && data.sourceUrl.matches('^https?://.*')
+        && data.targetUrl is string && data.targetUrl.size() >= 8 && data.targetUrl.size() <= 600
+        && data.targetUrl.matches('^https?://.*')
+        && (!('articleId' in data) || (data.articleId is string && data.articleId.size() <= 128))
+        && (!('articleTitle' in data) || (data.articleTitle is string && data.articleTitle.size() <= 240))
+        && (!('anchorText' in data) || (data.anchorText is string && data.anchorText.size() <= 200))
+        && data.linkRel is string && data.linkRel in ['dofollow', 'nofollow', 'sponsored', 'ugc', 'unknown']
+        && data.status is string && data.status in ['new', 'active', 'lost', 'bot-blocked', 'unreachable']
+        && isValidDateKey(data.firstSeenDate)
+        && data.lastCheckedAt is string && data.lastCheckedAt.size() <= 64
+        && data.lastSeenAt is string && data.lastSeenAt.size() <= 64
+        && data.lostAt is string && data.lostAt.size() <= 64
+        && data.httpStatus is int && data.httpStatus >= 0 && data.httpStatus <= 999
+        && data.lastCheckDetail is string && data.lastCheckDetail.size() <= 300
+        && data.source is string && data.source in ['manual', 'csv', 'auto-scan']
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 400))
+        && isValidId(data.recordedBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSiteTag(data) {
+      return data.keys().hasAll([
+        'id', 'label', 'type', 'value', 'placement', 'enabled',
+        'recordedBy', 'createdAt', 'updatedAt'
+      ])
+        && data.keys().hasOnly([
+          'id', 'label', 'type', 'value', 'metaName', 'placement', 'enabled',
+          'recordedBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 80
+        && data.type is string && data.type in [
+          'ga4', 'gtm', 'google_ads', 'google_verify',
+          'bing_verify', 'pinterest_verify', 'meta_pixel', 'custom_meta'
+        ]
+        && data.value is string && data.value.size() >= 1 && data.value.size() <= 200
+        && (
+          (data.type == 'ga4' && data.value.matches('^G-[A-Z0-9]{4,20}$'))
+          || (data.type == 'gtm' && data.value.matches('^GTM-[A-Z0-9]{4,16}$'))
+          || (data.type == 'google_ads' && data.value.matches('^AW-[0-9]{6,15}$'))
+          || (data.type == 'meta_pixel' && data.value.matches('^[0-9]{8,22}$'))
+          || (data.type in ['google_verify', 'bing_verify', 'pinterest_verify']
+              && data.value.matches('^[a-zA-Z0-9_\\-\\.=+/]{4,180}$'))
+          || (data.type == 'custom_meta'
+              && ('metaName' in data)
+              && data.metaName is string
+              && data.metaName.matches('^[a-zA-Z0-9._:\\-]{2,64}$')
+              && data.value.matches('^[^<>\\r\\n]{1,200}$'))
+        )
+        && (!('metaName' in data) || (data.metaName is string && data.metaName.size() <= 64 && data.metaName.matches('^[a-zA-Z0-9._:\\-]*$')))
+        && data.placement is string && data.placement == 'head'
+        && data.enabled is bool
         && isValidId(data.recordedBy)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -1381,7 +1524,9 @@ service cloud.firestore {
         && (isSuperAdmin() || isEditor())
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'trafficDropPct', 'rankDropPositions', 'top10DropCount',
-          'emailAlertsEnabled', 'recipientEmail', 'updatedBy', 'updatedAt'
+          'emailAlertsEnabled', 'recipientEmail',
+          'healthScoreThreshold', 'healthScoreEmailEnabled', 'editorEmails',
+          'updatedBy', 'updatedAt'
         ]);
       allow delete: if configId == 'default' && isSuperAdmin();
     }
@@ -1460,6 +1605,113 @@ service cloud.firestore {
           'monthlyVolume', 'notes', 'checkedDate', 'recordedBy', 'updatedAt'
         ]);
       allow delete: if isValidId(rankingId) && (isSuperAdmin() || isEditor());
+    }
+
+    match /seoKeywordGaps/{gapId} {
+      allow get: if isValidId(gapId) && isTeamMember();
+      allow list: if isTeamMember();
+      allow create: if isVerifiedUser()
+        && isValidId(gapId)
+        && isValidSeoKeywordGap(incoming())
+        && incoming().id == gapId
+        && incoming().recordedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isSuperAdmin() || isEditor());
+      allow update: if isVerifiedUser()
+        && isValidId(gapId)
+        && isValidSeoKeywordGap(incoming())
+        && incoming().id == existing().id
+        && incoming().recordedBy == request.auth.uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isSuperAdmin() || isEditor())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'priority', 'assignedArticleId', 'assignedArticleTitle', 'recordedBy', 'updatedAt'
+        ]);
+      allow delete: if isValidId(gapId) && (isSuperAdmin() || isEditor());
+    }
+
+    match /seoDailySnapshots/{dateKey} {
+      allow get: if isValidDateKey(dateKey) && isTeamMember();
+      allow list: if isTeamMember();
+      allow create: if isVerifiedUser()
+        && isValidDateKey(dateKey)
+        && isValidSeoDailySnapshot(incoming())
+        && incoming().id == dateKey
+        && incoming().date == dateKey
+        && incoming().recordedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isSuperAdmin() || isEditor());
+      allow update: if isVerifiedUser()
+        && isValidDateKey(dateKey)
+        && isValidSeoDailySnapshot(incoming())
+        && incoming().id == existing().id
+        && incoming().date == existing().date
+        && incoming().recordedBy == request.auth.uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isSuperAdmin() || isEditor())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'seoScore', 'keywordScore', 'metaScore', 'schemaScore',
+          'sitemapScore', 'googleTraffic', 'totalViews', 'source',
+          'recordedBy', 'updatedAt'
+        ]);
+      allow delete: if isValidDateKey(dateKey) && isSuperAdmin();
+    }
+
+    match /seoBacklinks/{backlinkId} {
+      allow get: if isValidId(backlinkId) && isTeamMember();
+      allow list: if isTeamMember();
+      allow create: if isVerifiedUser()
+        && isValidId(backlinkId)
+        && isValidSeoBacklink(incoming())
+        && incoming().id == backlinkId
+        && incoming().recordedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isSuperAdmin() || isEditor());
+      allow update: if isVerifiedUser()
+        && isValidId(backlinkId)
+        && isValidSeoBacklink(incoming())
+        && incoming().id == existing().id
+        && incoming().recordedBy == request.auth.uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isSuperAdmin() || isEditor())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'referringDomain', 'sourceUrl', 'targetUrl', 'articleId', 'articleTitle',
+          'anchorText', 'linkRel', 'status', 'lastCheckedAt', 'lastSeenAt',
+          'lostAt', 'httpStatus', 'lastCheckDetail', 'notes', 'recordedBy', 'updatedAt'
+        ]);
+      allow delete: if isValidId(backlinkId) && (isSuperAdmin() || isEditor());
+    }
+
+    match /siteTags/{tagId} {
+      allow get: if isValidId(tagId) && (resource.data.enabled == true || isTeamMember());
+      allow list: if resource.data.enabled == true || isTeamMember();
+      allow create: if isVerifiedUser()
+        && isValidId(tagId)
+        && isValidSiteTag(incoming())
+        && incoming().id == tagId
+        && incoming().recordedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isSuperAdmin() || isEditor());
+      allow update: if isVerifiedUser()
+        && isValidId(tagId)
+        && isValidSiteTag(incoming())
+        && incoming().id == existing().id
+        && incoming().recordedBy == request.auth.uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isSuperAdmin() || isEditor())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'label', 'type', 'value', 'metaName', 'placement', 'enabled',
+          'recordedBy', 'updatedAt'
+        ]);
+      allow delete: if isValidId(tagId) && (isSuperAdmin() || isEditor());
     }
   }
 }

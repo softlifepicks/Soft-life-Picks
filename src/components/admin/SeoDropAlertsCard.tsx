@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Bell,
@@ -14,6 +14,7 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { fetchSeoMonthlyTrends } from '../../lib/seoMonthlyTrends';
 import {
+  buildOverallHealthAlertCandidate,
   createSeoDropAlert,
   DEFAULT_ALERT_CONFIG,
   deleteSeoDropAlert,
@@ -22,18 +23,23 @@ import {
   fetchSeoAlertConfig,
   fetchSeoDropAlerts,
   markSeoDropAlertEmailed,
+  parseEditorRecipientEmails,
   saveSeoAlertConfig,
   sendDropAlertsEmail,
+  sendOverallHealthAlertEmail,
   updateSeoDropAlertStatus,
   type SeoAlertConfig,
   type SeoAlertStatus,
   type SeoDropAlert,
+  type SeoHealthSnapshot,
 } from '../../lib/seoDropAlerts';
 import type { Article } from '../../types/cms';
 import { ConfirmDialog } from './ConfirmDialog';
 
 interface SeoDropAlertsCardProps {
   articles: Article[];
+  healthSnapshot?: SeoHealthSnapshot | null;
+  onConfigChange?: (config: SeoAlertConfig) => void;
   onOpenArticleEditor: (articleId: string) => void;
   onActiveCountChange?: (activeCount: number, criticalCount: number) => void;
 }
@@ -42,6 +48,8 @@ type FilterStatus = 'active' | 'acknowledged' | 'resolved' | 'all';
 
 export function SeoDropAlertsCard({
   articles,
+  healthSnapshot = null,
+  onConfigChange,
   onOpenArticleEditor,
   onActiveCountChange,
 }: SeoDropAlertsCardProps) {
@@ -60,8 +68,10 @@ export function SeoDropAlertsCard({
   const [statusFilter, setStatusFilter] = useState<FilterStatus>('active');
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [sendingTestHealth, setSendingTestHealth] = useState(false);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const autoCheckedKeysRef = useRef<Set<string>>(new Set());
 
   const syncParentCount = useCallback(
     (list: SeoDropAlert[]) => {
@@ -89,17 +99,96 @@ export function SeoDropAlertsCard({
       setAlerts(alertList);
       setConfig(cfg);
       setEmailConfigured(emailReady);
+      onConfigChange?.(cfg);
       syncParentCount(alertList);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load SEO drop alerts.');
     } finally {
       setLoading(false);
     }
-  }, [authReady, isAuthorizedTeamMember, syncParentCount]);
+  }, [authReady, isAuthorizedTeamMember, syncParentCount, onConfigChange]);
 
   useEffect(() => {
     loadAll();
   }, [loadAll]);
+
+  // Automated daily threshold check for overall SEO health score (default < 85)
+  useEffect(() => {
+    if (loading || !canWrite || !healthSnapshot?.isReady) return;
+    if (!config.healthScoreEmailEnabled) return;
+
+    const candidate = buildOverallHealthAlertCandidate(
+      healthSnapshot,
+      config.healthScoreThreshold
+    );
+    if (!candidate) return;
+    if (autoCheckedKeysRef.current.has(candidate.dedupeKey)) return;
+    if (alerts.some((a) => a.dedupeKey === candidate.dedupeKey)) {
+      autoCheckedKeysRef.current.add(candidate.dedupeKey);
+      return;
+    }
+
+    autoCheckedKeysRef.current.add(candidate.dedupeKey);
+    let cancelled = false;
+
+    const runAutoHealthAlert = async () => {
+      try {
+        const created = await createSeoDropAlert(candidate);
+        if (cancelled) return;
+        setAlerts((prev) => {
+          const next = [created, ...prev];
+          syncParentCount(next);
+          return next;
+        });
+
+        const recipients = parseEditorRecipientEmails(config);
+        if (emailConfigured && recipients.length > 0) {
+          try {
+            const emailRes = await sendOverallHealthAlertEmail(
+              recipients,
+              healthSnapshot,
+              config.healthScoreThreshold,
+              false
+            );
+            await markSeoDropAlertEmailed(created.id, emailRes.sentAt);
+            if (!cancelled) {
+              setAlerts((prev) =>
+                prev.map((a) =>
+                  a.id === created.id ? { ...a, emailSentAt: emailRes.sentAt } : a
+                )
+              );
+              setNotice(
+                `Overall SEO health score (${healthSnapshot.overallScore}/100) dropped below ${config.healthScoreThreshold}. Emailed ${recipients.length} editor${recipients.length === 1 ? '' : 's'}.`
+              );
+            }
+          } catch (emailErr) {
+            if (!cancelled) {
+              setNotice(
+                `Overall SEO health alert saved in-dashboard (${healthSnapshot.overallScore}/100 < ${config.healthScoreThreshold}). Email could not be sent: ${
+                  emailErr instanceof Error ? emailErr.message : 'email error'
+                }`
+              );
+            }
+          }
+        } else if (!cancelled) {
+          setNotice(
+            `Overall SEO health alert created (${healthSnapshot.overallScore}/100 is below ${config.healthScoreThreshold}). ${
+              !emailConfigured
+                ? 'Add RESEND_API_KEY in Settings > Secrets to auto-email editors.'
+                : 'Add editor email addresses in Thresholds & Email to auto-notify.'
+            }`
+          );
+        }
+      } catch {
+        // Leave error silent on background auto-check to avoid disrupting admin load
+      }
+    };
+
+    void runAutoHealthAlert();
+    return () => {
+      cancelled = true;
+    };
+  }, [loading, canWrite, healthSnapshot, config, alerts, emailConfigured, syncParentCount]);
 
   const activeAlerts = useMemo(() => alerts.filter((a) => a.status === 'active'), [alerts]);
   const criticalCount = useMemo(
@@ -128,12 +217,43 @@ export function SeoDropAlertsCard({
     try {
       const saved = await saveSeoAlertConfig(config);
       setConfig(saved);
+      onConfigChange?.(saved);
       setShowSettings(false);
-      setNotice('SEO drop alert thresholds and notification preferences saved.');
+      setNotice('SEO health threshold and alert preferences saved.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to save alert settings.');
     } finally {
       setSavingConfig(false);
+    }
+  };
+
+  const handleSendTestHealthEmail = async () => {
+    const recipients = parseEditorRecipientEmails(config);
+    if (recipients.length === 0) {
+      setError('Enter at least one valid editor email address before sending a test alert.');
+      return;
+    }
+    if (!healthSnapshot) {
+      setError('Overall SEO health score is still calculating. Try again in a moment.');
+      return;
+    }
+    setSendingTestHealth(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await sendOverallHealthAlertEmail(
+        recipients,
+        healthSnapshot,
+        config.healthScoreThreshold,
+        true
+      );
+      setNotice(
+        `Sent test SEO health score email (${healthSnapshot.overallScore}/100 vs. ${config.healthScoreThreshold} threshold) to ${res.recipients.join(', ')}.`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to send test health alert email.');
+    } finally {
+      setSendingTestHealth(false);
     }
   };
 
@@ -144,6 +264,13 @@ export function SeoDropAlertsCard({
     try {
       const trends = await fetchSeoMonthlyTrends(60);
       const candidates = detectSeoDropCandidates(trends, articles, config);
+      if (healthSnapshot?.isReady) {
+        const healthCandidate = buildOverallHealthAlertCandidate(
+          healthSnapshot,
+          config.healthScoreThreshold
+        );
+        if (healthCandidate) candidates.unshift(healthCandidate);
+      }
       const existingKeys = new Set(alerts.map((a) => a.dedupeKey));
       const fresh = candidates.filter((c) => !existingKeys.has(c.dedupeKey));
 
@@ -169,26 +296,66 @@ export function SeoDropAlertsCard({
       }
 
       // Optionally trigger automated email notification if configured & enabled
-      if (config.emailAlertsEnabled && config.recipientEmail && emailConfigured) {
-        try {
-          const emailResult = await sendDropAlertsEmail(config.recipientEmail, created);
-          await Promise.all(
-            created.map((a) => markSeoDropAlertEmailed(a.id, emailResult.sentAt))
-          );
-          setAlerts((prev) =>
-            prev.map((a) =>
-              created.some((c) => c.id === a.id) ? { ...a, emailSentAt: emailResult.sentAt } : a
-            )
-          );
+      const editorRecipients = parseEditorRecipientEmails(config);
+      const healthAlertsCreated = created.filter(
+        (a) => a.dedupeKey.startsWith('site:overall-health:')
+      );
+      const otherAlertsCreated = created.filter(
+        (a) => !a.dedupeKey.startsWith('site:overall-health:')
+      );
+
+      if (emailConfigured && editorRecipients.length > 0) {
+        const messages: string[] = [];
+        if (config.healthScoreEmailEnabled && healthAlertsCreated.length > 0 && healthSnapshot) {
+          try {
+            const hRes = await sendOverallHealthAlertEmail(
+              editorRecipients,
+              healthSnapshot,
+              config.healthScoreThreshold,
+              false
+            );
+            await Promise.all(
+              healthAlertsCreated.map((a) => markSeoDropAlertEmailed(a.id, hRes.sentAt))
+            );
+            setAlerts((prev) =>
+              prev.map((a) =>
+                healthAlertsCreated.some((c) => c.id === a.id)
+                  ? { ...a, emailSentAt: hRes.sentAt }
+                  : a
+              )
+            );
+            messages.push(
+              `emailed ${editorRecipients.length} editor${editorRecipients.length === 1 ? '' : 's'} for health score below ${config.healthScoreThreshold}`
+            );
+          } catch (emailErr) {
+            messages.push(
+              `health email failed (${emailErr instanceof Error ? emailErr.message : 'error'})`
+            );
+          }
+        }
+        if (config.emailAlertsEnabled && config.recipientEmail && otherAlertsCreated.length > 0) {
+          try {
+            const emailResult = await sendDropAlertsEmail(config.recipientEmail, otherAlertsCreated);
+            await Promise.all(
+              otherAlertsCreated.map((a) => markSeoDropAlertEmailed(a.id, emailResult.sentAt))
+            );
+            setAlerts((prev) =>
+              prev.map((a) =>
+                otherAlertsCreated.some((c) => c.id === a.id)
+                  ? { ...a, emailSentAt: emailResult.sentAt }
+                  : a
+              )
+            );
+            messages.push(`emailed ${config.recipientEmail} for drop alerts`);
+          } catch (emailErr) {
+            messages.push(
+              `drop alert email failed (${emailErr instanceof Error ? emailErr.message : 'error'})`
+            );
+          }
+        }
+        if (messages.length > 0) {
           setNotice(
-            `Detected ${created.length} new drop alert${created.length === 1 ? '' : 's'} and emailed ${config.recipientEmail}.`
-          );
-          return;
-        } catch (emailErr) {
-          setNotice(
-            `Saved ${created.length} in-dashboard drop alert${created.length === 1 ? '' : 's'}. Email notification could not be sent: ${
-              emailErr instanceof Error ? emailErr.message : 'email error'
-            }`
+            `Detected ${created.length} new alert${created.length === 1 ? '' : 's'} and ${messages.join('; ')}.`
           );
           return;
         }
@@ -387,8 +554,10 @@ export function SeoDropAlertsCard({
           <p className="text-sm font-semibold text-[#34312F] mt-1.5">
             {!emailConfigured
               ? 'Needs API Key'
+              : config.healthScoreEmailEnabled && parseEditorRecipientEmails(config).length > 0
+              ? `Auto (<${config.healthScoreThreshold})`
               : config.emailAlertsEnabled && config.recipientEmail
-              ? 'Auto-Send On'
+              ? 'Drop Auto-Send'
               : 'Manual Only'}
           </p>
         </div>
@@ -453,17 +622,82 @@ export function SeoDropAlertsCard({
               />
             </label>
           </div>
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          {/* Overall SEO Health Score Threshold Section */}
+          <div className="pt-3 border-t border-[#EAE1D8] space-y-3">
+            <p className="text-xs font-semibold text-[#34312F]">
+              Overall SEO Health Score Alert (Default: Below 85)
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 text-xs">
+              <label className="sm:col-span-3 space-y-1">
+                <span className="text-[#5E5751] font-medium block">Health Score Threshold</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={100}
+                  value={config.healthScoreThreshold}
+                  onChange={(e) =>
+                    setConfig((p) => ({
+                      ...p,
+                      healthScoreThreshold: Math.max(1, Math.min(100, Number(e.target.value || 85))),
+                    }))
+                  }
+                  className="w-full px-3 py-1.5 bg-white border border-[#DFD5CA] rounded-lg tabular-nums"
+                />
+              </label>
+              <label className="sm:col-span-9 space-y-1">
+                <span className="text-[#5E5751] font-medium block">
+                  Editor Recipient Emails (comma-separated, up to 10)
+                </span>
+                <input
+                  type="text"
+                  value={config.editorEmails}
+                  onChange={(e) => setConfig((p) => ({ ...p, editorEmails: e.target.value }))}
+                  placeholder="editor1@softlifepicks.com, editor2@softlifepicks.com (also includes Recipient Email above)"
+                  className="w-full px-3 py-1.5 bg-white border border-[#DFD5CA] rounded-lg"
+                />
+              </label>
+            </div>
             <label className="inline-flex items-center gap-2 text-xs text-[#34312F] cursor-pointer">
               <input
                 type="checkbox"
-                checked={config.emailAlertsEnabled}
+                checked={config.healthScoreEmailEnabled}
                 onChange={(e) =>
-                  setConfig((p) => ({ ...p, emailAlertsEnabled: e.target.checked }))
+                  setConfig((p) => ({ ...p, healthScoreEmailEnabled: e.target.checked }))
                 }
               />
-              <span>Automatically email new drop alerts after each check</span>
+              <span>
+                Automatically email editors once per day when overall SEO health score drops below{' '}
+                {config.healthScoreThreshold}/100
+              </span>
             </label>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#EAE1D8]">
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="inline-flex items-center gap-2 text-xs text-[#34312F] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={config.emailAlertsEnabled}
+                  onChange={(e) =>
+                    setConfig((p) => ({ ...p, emailAlertsEnabled: e.target.checked }))
+                  }
+                />
+                <span>Auto-email monthly drop alerts after each check</span>
+              </label>
+              <button
+                type="button"
+                disabled={sendingTestHealth}
+                onClick={handleSendTestHealthEmail}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-[#DFD5CA] hover:bg-[#F3ECE6] rounded-lg text-xs font-medium text-[#34312F] disabled:opacity-50 cursor-pointer"
+              >
+                {sendingTestHealth ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Mail className="w-3.5 h-3.5 text-[#A56572]" />
+                )}
+                <span>Send Test Health Email</span>
+              </button>
+            </div>
             <div className="flex items-center gap-2">
               <button
                 type="button"

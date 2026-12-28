@@ -29,6 +29,23 @@ export interface SeoAlertConfig {
   top10DropCount: number;
   emailAlertsEnabled: boolean;
   recipientEmail: string;
+  healthScoreThreshold: number;
+  healthScoreEmailEnabled: boolean;
+  editorEmails: string;
+}
+
+export interface SeoHealthPillarSummary {
+  label: string;
+  score: number;
+  summary: string;
+  detail: string;
+}
+
+export interface SeoHealthSnapshot {
+  overallScore: number;
+  pillars: SeoHealthPillarSummary[];
+  lowestPillar: SeoHealthPillarSummary | null;
+  isReady: boolean;
 }
 
 export interface SeoDropAlert {
@@ -76,6 +93,9 @@ export const DEFAULT_ALERT_CONFIG: SeoAlertConfig = {
   top10DropCount: 1,
   emailAlertsEnabled: false,
   recipientEmail: '',
+  healthScoreThreshold: 85,
+  healthScoreEmailEnabled: true,
+  editorEmails: '',
 };
 
 function makeAlertId(): string {
@@ -118,6 +138,13 @@ export async function fetchSeoAlertConfig(): Promise<SeoAlertConfig> {
       top10DropCount: Math.max(1, Math.min(100, Math.round(Number(d.top10DropCount ?? 1)))),
       emailAlertsEnabled: Boolean(d.emailAlertsEnabled),
       recipientEmail: typeof d.recipientEmail === 'string' ? d.recipientEmail : '',
+      healthScoreThreshold: Math.max(
+        1,
+        Math.min(100, Math.round(Number(d.healthScoreThreshold ?? 85)))
+      ),
+      healthScoreEmailEnabled:
+        typeof d.healthScoreEmailEnabled === 'boolean' ? d.healthScoreEmailEnabled : true,
+      editorEmails: typeof d.editorEmails === 'string' ? d.editorEmails.slice(0, 600) : '',
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, `${CONFIG_COLLECTION}/default`);
@@ -133,6 +160,19 @@ export async function saveSeoAlertConfig(config: SeoAlertConfig): Promise<SeoAle
     throw new Error('Please enter a valid recipient email address.');
   }
 
+  const rawEditorEmails = (config.editorEmails || '').trim().slice(0, 600);
+  if (rawEditorEmails) {
+    const parts = rawEditorEmails
+      .split(/[,;\n]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    for (const part of parts) {
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(part)) {
+        throw new Error(`Invalid editor email address: "${part}". Separate multiple addresses with commas.`);
+      }
+    }
+  }
+
   const normalized: SeoAlertConfig = {
     id: 'default',
     trafficDropPct: Math.max(5, Math.min(90, Number(config.trafficDropPct) || 20)),
@@ -140,6 +180,12 @@ export async function saveSeoAlertConfig(config: SeoAlertConfig): Promise<SeoAle
     top10DropCount: Math.max(1, Math.min(100, Math.round(Number(config.top10DropCount) || 1))),
     emailAlertsEnabled: Boolean(config.emailAlertsEnabled),
     recipientEmail: safeEmail,
+    healthScoreThreshold: Math.max(
+      1,
+      Math.min(100, Math.round(Number(config.healthScoreThreshold) || 85))
+    ),
+    healthScoreEmailEnabled: Boolean(config.healthScoreEmailEnabled),
+    editorEmails: rawEditorEmails,
   };
 
   try {
@@ -505,5 +551,87 @@ export async function sendDropAlertsEmail(
   return {
     sentAt: data.sentAt || new Date().toISOString(),
     alertCount: data.alertCount || alerts.length,
+  };
+}
+
+export function parseEditorRecipientEmails(config: SeoAlertConfig): string[] {
+  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  const combined = [
+    ...(config.editorEmails || '').split(/[,;\n]+/),
+    config.recipientEmail || '',
+  ];
+  return Array.from(
+    new Set(
+      combined
+        .map((e) => e.trim().toLowerCase())
+        .filter((e) => e.length > 0 && e.length <= 200 && emailRegex.test(e))
+    )
+  ).slice(0, 10);
+}
+
+export function buildOverallHealthAlertCandidate(
+  snapshot: SeoHealthSnapshot,
+  threshold: number
+): DetectedAlertCandidate | null {
+  if (!snapshot.isReady) return null;
+  const safeThreshold = Math.max(1, Math.min(100, Math.round(threshold || 85)));
+  if (snapshot.overallScore >= safeThreshold) return null;
+
+  const today = new Date().toISOString().slice(0, 10);
+  const gap = safeThreshold - snapshot.overallScore;
+  const lowestText = snapshot.lowestPillar
+    ? ` Lowest pillar: ${snapshot.lowestPillar.label} (${snapshot.lowestPillar.score}/100 — ${snapshot.lowestPillar.detail}).`
+    : '';
+
+  return {
+    dedupeKey: `site:overall-health:${today}:below-${safeThreshold}`,
+    severity: snapshot.overallScore < 70 ? 'critical' : 'warning',
+    metricType: 'seo-score',
+    title: `Overall SEO Health Score Below ${safeThreshold}`,
+    message: `Your overall SEO health score is ${snapshot.overallScore}/100 (${gap} pt${gap === 1 ? '' : 's'} below your ${safeThreshold}/100 target).${lowestText}`,
+    periodLabel: `Daily Check ${today}`,
+    previousValue: safeThreshold,
+    currentValue: snapshot.overallScore,
+    deltaLabel: `-${gap} pts`,
+  };
+}
+
+export async function sendOverallHealthAlertEmail(
+  recipients: string[],
+  snapshot: SeoHealthSnapshot,
+  threshold: number,
+  isTest = false
+): Promise<{ sentAt: string; recipients: string[] }> {
+  const token = await auth.currentUser?.getIdToken().catch(() => null);
+  if (!token) {
+    throw new Error('Sign in with an editor or admin account to send health score alert emails.');
+  }
+
+  const resp = await fetch('/api/seo/alerts/send-health-email', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      recipients,
+      score: snapshot.overallScore,
+      threshold,
+      isTest,
+      pillars: snapshot.pillars,
+    }),
+  });
+
+  const data = (await resp.json().catch(() => ({}))) as {
+    error?: string;
+    sentAt?: string;
+    recipients?: string[];
+  };
+  if (!resp.ok) {
+    throw new Error(data.error || `Unable to send health alert email (HTTP ${resp.status}).`);
+  }
+  return {
+    sentAt: data.sentAt || new Date().toISOString(),
+    recipients: Array.isArray(data.recipients) ? data.recipients : recipients,
   };
 }

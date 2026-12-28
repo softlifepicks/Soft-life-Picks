@@ -195,6 +195,9 @@ export function HomePage() {
                     src={homepageSettings.heroImage}
                     alt={homepageSettings.heroImageAlt}
                     eager
+                    width={1200}
+                    height={670}
+                    sizes="(max-width: 1024px) 100vw, 560px"
                     fallbackTitle={homepageSettings.heroHeading}
                     className="w-full h-full object-cover matte-img-zoom"
                   />

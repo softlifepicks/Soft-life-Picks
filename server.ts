@@ -1384,6 +1384,7 @@ async function startServer() {
       req.path.startsWith('/admin') ||
       STATIC_EXT_RE.test(req.path) ||
       req.path === '/robots.txt' ||
+      req.path === '/llms.txt' ||
       req.path === '/sitemap.xml' ||
       /^\/authors\/[^/]+\/rss\.xml$/i.test(req.path)
     ) {
@@ -1875,6 +1876,310 @@ async function startServer() {
     }
   });
 
+  const SCHEMA_AI_MAX_INPUT_JSON_LEN = 40_000;
+  const SCHEMA_AI_URL_KEYS = new Set([
+    'url',
+    'item',
+    'image',
+    'logo',
+    'sameAs',
+    'mainEntityOfPage',
+    '@id',
+  ]);
+
+  function sanitizeJsonLdUrls(value: unknown, keyName = ''): unknown {
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      if (SCHEMA_AI_URL_KEYS.has(keyName) && trimmed) {
+        if (/^(javascript|data|vbscript|file):/i.test(trimmed)) {
+          return '';
+        }
+      }
+      return value;
+    }
+    if (Array.isArray(value)) {
+      return value.map((item) => sanitizeJsonLdUrls(item, keyName));
+    }
+    if (value && typeof value === 'object') {
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+        out[k] = sanitizeJsonLdUrls(v, k);
+      }
+      return out;
+    }
+    return value;
+  }
+
+  function stripScriptTagServer(raw: string): string {
+    return String(raw || '')
+      .trim()
+      .replace(/^<script[^>]*type=["']?application\/ld\+json["']?[^>]*>/i, '')
+      .replace(/^<script[^>]*>/i, '')
+      .replace(/<\/script>\s*$/i, '')
+      .trim();
+  }
+
+  function sanitizeStringArray(raw: unknown, maxItems: number, maxLen: number): string[] {
+    if (!Array.isArray(raw)) return [];
+    return raw
+      .map((item) => (typeof item === 'string' ? item.trim().slice(0, maxLen) : ''))
+      .filter(Boolean)
+      .slice(0, maxItems);
+  }
+
+  app.post('/api/seo/schema/generate', async (req: Request, res: Response) => {
+    const actor = await verifyAuthorizedEditorOrAdmin(req);
+    if (!actor) {
+      res.status(401).json({ error: 'Authorized editor or admin sign-in required.' });
+      return;
+    }
+
+    if (!checkSeoAiRateLimit(actor.uid)) {
+      res.status(429).json({
+        error: 'Too many AI SEO requests in a short window. Please wait a minute and try again.',
+      });
+      return;
+    }
+
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        error:
+          'GEMINI_API_KEY is not configured on the server. Please add or select a Gemini API key in Settings > Secrets.',
+      });
+      return;
+    }
+
+    const mode =
+      req.body?.mode === 'full-regenerate' ? 'full-regenerate' : 'complete-missing';
+    const currentJsonLd = stripScriptTagServer(
+      typeof req.body?.currentJsonLd === 'string' ? req.body.currentJsonLd : ''
+    ).slice(0, SCHEMA_AI_MAX_INPUT_JSON_LEN);
+
+    const rawCtx =
+      req.body?.articleContext && typeof req.body.articleContext === 'object'
+        ? (req.body.articleContext as Record<string, unknown>)
+        : null;
+
+    const str = (key: string, maxLen: number): string =>
+      rawCtx && typeof rawCtx[key] === 'string' ? String(rawCtx[key]).trim().slice(0, maxLen) : '';
+
+    const rawFaqs: unknown[] = rawCtx && Array.isArray(rawCtx.faqs) ? rawCtx.faqs : [];
+    const safeFaqs = rawFaqs
+      .map((item: unknown) => {
+        if (!item || typeof item !== 'object') return null;
+        const rec = item as Record<string, unknown>;
+        const question = typeof rec.question === 'string' ? rec.question.trim().slice(0, 220) : '';
+        const answer = typeof rec.answer === 'string' ? rec.answer.trim().slice(0, 600) : '';
+        if (!question || !answer) return null;
+        return { question, answer };
+      })
+      .filter((x: { question: string; answer: string } | null): x is { question: string; answer: string } => Boolean(x))
+      .slice(0, 8);
+
+    const parsedRating =
+      rawCtx && rawCtx.productRating !== undefined && rawCtx.productRating !== null
+        ? Number(rawCtx.productRating)
+        : NaN;
+    const productRating =
+      Number.isFinite(parsedRating) && parsedRating > 0 && parsedRating <= 5
+        ? Number(parsedRating.toFixed(2))
+        : null;
+
+    const articleContext = rawCtx
+      ? {
+          title: str('title', 240),
+          seoTitle: str('seoTitle', 240),
+          url: str('url', 400),
+          categoryName: str('categoryName', 120),
+          metaDescription: str('metaDescription', 320),
+          shortDescription: str('shortDescription', 500),
+          excerpt: str('excerpt', 3200),
+          verdict: str('verdict', 700),
+          featuredImage: str('featuredImage', 500),
+          authorName: str('authorName', 120),
+          publisherName: str('publisherName', 120) || 'SoftLifePicks',
+          datePublished: str('datePublished', 40),
+          dateModified: str('dateModified', 40),
+          productName: str('productName', 200),
+          productBrand: str('productBrand', 140),
+          productPrice: str('productPrice', 40),
+          productRating,
+          pros: sanitizeStringArray(rawCtx.pros, 10, 180),
+          cons: sanitizeStringArray(rawCtx.cons, 10, 180),
+          faqs: safeFaqs,
+        }
+      : null;
+
+    const rawMissing: unknown[] = Array.isArray(req.body?.missingChecks) ? req.body.missingChecks : [];
+    const missingChecks = rawMissing
+      .map((item: unknown) => {
+        if (!item || typeof item !== 'object') return null;
+        const rec = item as Record<string, unknown>;
+        const path = typeof rec.path === 'string' ? rec.path.trim().slice(0, 120) : '';
+        const label = typeof rec.label === 'string' ? rec.label.trim().slice(0, 160) : '';
+        const detail = typeof rec.detail === 'string' ? rec.detail.trim().slice(0, 260) : '';
+        const severity: 'error' | 'warn' =
+          rec.severity === 'error' ? 'error' : 'warn';
+        if (!label) return null;
+        return { path, label, severity, detail };
+      })
+      .filter(
+        (
+          x: { path: string; label: string; severity: 'error' | 'warn'; detail: string } | null
+        ): x is { path: string; label: string; severity: 'error' | 'warn'; detail: string } =>
+          Boolean(x)
+      )
+      .slice(0, 30);
+
+    if (!currentJsonLd && !articleContext?.title && !articleContext?.excerpt) {
+      res.status(400).json({
+        error: 'Provide existing JSON-LD markup or select an article to auto-complete schema.',
+      });
+      return;
+    }
+
+    const todayIso = new Date().toISOString().slice(0, 10);
+
+    try {
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        store: false,
+        system_instruction:
+          'You are a technical SEO structured data specialist for SoftLifePicks (https://softlifepicks.com), a feminine lifestyle and home/beauty/fashion product review site. ' +
+          'Return valid Schema.org JSON-LD (using @context "https://schema.org" and @graph when multiple entities exist) for Google Rich Results eligibility. ' +
+          'Mode rules: ' +
+          '- If mode is "complete-missing": PRESERVE all valid existing nodes, @id values, URLs, images, ratings, author details, and dates from currentJsonLd. Only repair JSON syntax errors if broken, add missing required/recommended properties, and enrich weak review fields (Article/BlogPosting, Product, Review, reviewRating with bestRating: 5 and worstRating: 1, positiveNotes, negativeNotes, BreadcrumbList, FAQPage, dateModified, description, brand). ' +
+          '- If mode is "full-regenerate": build a clean, cohesive @graph containing Organization, Article/BlogPosting, Product with nested Review, BreadcrumbList, and FAQPage (when supported by context). ' +
+          'Grounding & truthfulness rules (CRITICAL): ' +
+          '1) NEVER invent fake product prices, SKUs, GTINs, aggregateRating reviewCounts, fake discounts, fake URLs, or fake star ratings. If no price exists in currentJsonLd or articleContext.productPrice, omit offers.price (or omit offers entirely if there is no price). ' +
+          '2) If no star rating exists in currentJsonLd or articleContext.productRating, do NOT invent a numeric ratingValue; omit reviewRating and explain that in "notes". ' +
+          '3) Derive headline, description, reviewBody, positiveNotes (pros), negativeNotes (cons), and FAQPage Q&As strictly from currentJsonLd and articleContext (title, excerpt, verdict, existing pros/cons/faqs). ' +
+          `4) Use today (${todayIso}) only for dateModified when missing and an article is being updated, or for datePublished only if completely absent. ` +
+          '5) All URLs must use https:// (never javascript: or data:). ' +
+          '6) Output "jsonLdString" as valid, strictly formatted JSON (no markdown fences, no <script> tags). ' +
+          '7) Populate "filledFields" with concise labels of every field you added, fixed, or enriched, and "notes" with brief reminders for any fact intentionally omitted (e.g., missing verified price or image URL).',
+        input: JSON.stringify({
+          mode,
+          today: todayIso,
+          missingChecks,
+          articleContext,
+          currentJsonLd,
+        }),
+        generation_config: { thinking_level: 'low' },
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              jsonLdString: {
+                type: 'string',
+                description:
+                  'Complete, valid Schema.org JSON-LD serialized as a JSON string with no markdown fences or script tags.',
+              },
+              filledFields: {
+                type: 'array',
+                items: { type: 'string' },
+                description: 'Concise labels for each field added, repaired, or improved.',
+              },
+              notes: {
+                type: 'array',
+                items: { type: 'string' },
+                description:
+                  'Helpful notes about facts left out or requiring editor verification.',
+              },
+            },
+            required: ['jsonLdString', 'filledFields', 'notes'],
+          },
+        },
+      });
+
+      const rawOutput = (interaction.output_text || '').trim();
+      if (!rawOutput) {
+        res.status(502).json({ error: 'AI returned an empty response. Please try again.' });
+        return;
+      }
+
+      const outer = JSON.parse(rawOutput) as {
+        jsonLdString?: string;
+        filledFields?: unknown;
+        notes?: unknown;
+      };
+
+      const cleanedInner = stripScriptTagServer(
+        typeof outer.jsonLdString === 'string' ? outer.jsonLdString : ''
+      )
+        .replace(/^```(?:json|jsonld)?\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
+
+      if (!cleanedInner) {
+        res.status(502).json({
+          error: 'AI did not return JSON-LD markup. Please try again.',
+        });
+        return;
+      }
+
+      let parsedSchema: unknown;
+      try {
+        parsedSchema = JSON.parse(cleanedInner);
+      } catch {
+        res.status(502).json({
+          error: 'AI returned malformed JSON-LD. Please try regenerating.',
+        });
+        return;
+      }
+
+      if (!parsedSchema || typeof parsedSchema !== 'object') {
+        res.status(502).json({
+          error: 'AI returned an unexpected JSON-LD structure. Please try again.',
+        });
+        return;
+      }
+
+      let normalizedSchema = sanitizeJsonLdUrls(parsedSchema);
+      if (normalizedSchema && typeof normalizedSchema === 'object' && !Array.isArray(normalizedSchema)) {
+        const obj = normalizedSchema as Record<string, unknown>;
+        if (!String(obj['@context'] || '').toLowerCase().includes('schema.org')) {
+          normalizedSchema = { '@context': 'https://schema.org', ...obj };
+        }
+      }
+
+      const filledFields = sanitizeStringArray(outer.filledFields, 20, 120);
+      const notes = sanitizeStringArray(outer.notes, 10, 220);
+
+      res.json({
+        jsonLdString: JSON.stringify(normalizedSchema, null, 2),
+        filledFields,
+        notes,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')) {
+        res.status(429).json({
+          error:
+            'AI rate limit or quota reached. Please wait a moment or check your API key billing in Settings > Secrets.',
+        });
+        return;
+      }
+      if (
+        msg.includes('403') ||
+        msg.includes('PERMISSION_DENIED') ||
+        msg.includes('API_KEY_INVALID')
+      ) {
+        res.status(403).json({
+          error: 'Gemini API key was rejected. Please verify your API key in Settings > Secrets.',
+        });
+        return;
+      }
+      res.status(502).json({
+        error: `AI schema generation failed: ${msg.slice(0, 220)}`,
+      });
+    }
+  });
+
+
   app.post('/api/seo/grade-content', async (req: Request, res: Response) => {
     const actor = await verifyAuthorizedEditorOrAdmin(req);
     if (!actor) {
@@ -2099,6 +2404,214 @@ async function startServer() {
       }
       res.status(502).json({
         error: `AI SEO content grading failed: ${msg.slice(0, 220)}`,
+      });
+    }
+  });
+
+  app.post('/api/seo/keyword-gap', async (req: Request, res: Response) => {
+    const actor = await verifyAuthorizedEditorOrAdmin(req);
+    if (!actor) {
+      res.status(401).json({ error: 'Authorized editor or admin sign-in required.' });
+      return;
+    }
+
+    if (!checkSeoAiRateLimit(actor.uid)) {
+      res.status(429).json({
+        error: 'Too many AI SEO requests in a short window. Please wait a minute and try again.',
+      });
+      return;
+    }
+
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        error:
+          'GEMINI_API_KEY is not configured on the server. Please add or select a Gemini API key in Settings > Secrets.',
+      });
+      return;
+    }
+
+    const body = (req.body || {}) as Record<string, unknown>;
+    const toCleanStringList = (raw: unknown, maxItems: number, maxLen: number): string[] => {
+      if (!Array.isArray(raw)) return [];
+      const seen = new Set<string>();
+      const out: string[] = [];
+      for (const item of raw) {
+        if (typeof item !== 'string') continue;
+        const cleaned = item.trim().replace(/\s+/g, ' ').slice(0, maxLen);
+        const key = cleaned.toLowerCase();
+        if (cleaned.length < 2 || seen.has(key)) continue;
+        seen.add(key);
+        out.push(cleaned);
+        if (out.length >= maxItems) break;
+      }
+      return out;
+    };
+
+    const existingKeywords = toCleanStringList(body.existingKeywords, 150, 120);
+    const existingTitles = toCleanStringList(body.existingTitles, 100, 180);
+    const categories = toCleanStringList(body.categories, 20, 80);
+    const competitorDomains = toCleanStringList(body.competitorDomains, 20, 120);
+    const excludedKeywords = toCleanStringList(body.excludedKeywords, 150, 120);
+    const focusPillar =
+      typeof body.focusPillar === 'string' ? body.focusPillar.trim().slice(0, 80) : '';
+    const seedTopic =
+      typeof body.seedTopic === 'string' ? body.seedTopic.trim().slice(0, 180) : '';
+    const targetCount = Math.max(8, Math.min(18, Math.round(Number(body.count) || 14)));
+
+    const forbiddenSet = new Set<string>([
+      ...existingKeywords.map((k) => k.toLowerCase()),
+      ...excludedKeywords.map((k) => k.toLowerCase()),
+    ]);
+    const normalizedTitles = existingTitles.map((t) => t.toLowerCase());
+
+    try {
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        store: false,
+        system_instruction:
+          'You are an editorial SEO strategist for SoftLifePicks (https://softlifepicks.com), a warm, calm, feminine lifestyle, beauty, skincare, fashion, wellness, and cozy home decor review publication. ' +
+          'Perform a topical keyword gap analysis against the site\'s existing focus keywords, published article titles, categories, and tracked competitors. ' +
+          `Recommend exactly ${targetCount} high-potential, specific, long-tail (3-6 words) feminine lifestyle search keywords that SoftLifePicks is NOT currently targeting. ` +
+          'Never repeat or lightly paraphrase any item in existingKeywords or excludedKeywords. ' +
+          'Prioritize achievable, buyer-intent or routine-driven queries with strong affiliate review, comparison/dupe, buying guide, or how-to appeal. ' +
+          'Keep category concise (e.g., Beauty, Fashion, Home Decor, Wellness, Lifestyle). ' +
+          'intent must be exactly one of: Commercial, Transactional, Informational. ' +
+          'priority must be exactly one of: High, Medium, Low. ' +
+          'suggestedFormat must be concise (e.g., Product Review, Comparison / Dupe, Buying Guide, How-To / Routine). ' +
+          'suggestedTitle should be a natural, click-worthy headline under 68 characters. ' +
+          'rationale should be 1 crisp sentence explaining why this fills a real gap for SoftLifePicks readers.',
+        input: JSON.stringify({
+          targetCount,
+          focusPillar: focusPillar || 'All feminine lifestyle pillars',
+          seedTopic: seedTopic || 'Open discovery across Beauty, Fashion, Home Decor & Wellness',
+          siteCategories: categories,
+          competitorDomains,
+          existingKeywords,
+          existingTitles,
+          excludedKeywords,
+        }),
+        generation_config: { thinking_level: 'low' },
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              summary: { type: 'string' },
+              recommendations: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    keyword: { type: 'string' },
+                    category: { type: 'string' },
+                    intent: { type: 'string' },
+                    priority: { type: 'string' },
+                    suggestedFormat: { type: 'string' },
+                    suggestedTitle: { type: 'string' },
+                    rationale: { type: 'string' },
+                  },
+                  required: [
+                    'keyword',
+                    'category',
+                    'intent',
+                    'priority',
+                    'suggestedFormat',
+                    'suggestedTitle',
+                    'rationale',
+                  ],
+                },
+              },
+            },
+            required: ['summary', 'recommendations'],
+          },
+        },
+      });
+
+      const rawJson = (interaction.output_text || '').trim();
+      if (!rawJson) {
+        res.status(502).json({ error: 'AI returned an empty keyword gap analysis. Please try again.' });
+        return;
+      }
+
+      const parsed = JSON.parse(rawJson) as {
+        summary?: unknown;
+        recommendations?: unknown[];
+      };
+
+      const seenOut = new Set<string>();
+      const validIntents = new Set(['Commercial', 'Transactional', 'Informational']);
+      const validPriorities = new Set(['High', 'Medium', 'Low']);
+
+      const recommendations = (Array.isArray(parsed.recommendations) ? parsed.recommendations : [])
+        .map((item) => {
+          const rec = (item || {}) as Record<string, unknown>;
+          const keyword = sanitizeSeoSuggestionText(String(rec.keyword || ''), 140)
+            .toLowerCase()
+            .replace(/^["']|["']$/g, '');
+          if (!keyword || keyword.length < 4) return null;
+          if (forbiddenSet.has(keyword) || seenOut.has(keyword)) return null;
+          if (normalizedTitles.some((t) => t.includes(keyword))) return null;
+          seenOut.add(keyword);
+
+          const rawIntent = sanitizeSeoSuggestionText(String(rec.intent || ''), 30);
+          const intent = validIntents.has(rawIntent) ? rawIntent : 'Commercial';
+          const rawPriority = sanitizeSeoSuggestionText(String(rec.priority || ''), 20);
+          const priority = validPriorities.has(rawPriority) ? rawPriority : 'Medium';
+
+          return {
+            keyword,
+            category: sanitizeSeoSuggestionText(String(rec.category || 'Lifestyle'), 60) || 'Lifestyle',
+            intent,
+            priority,
+            suggestedFormat:
+              sanitizeSeoSuggestionText(String(rec.suggestedFormat || 'Product Review'), 60) ||
+              'Product Review',
+            suggestedTitle:
+              sanitizeSeoSuggestionText(String(rec.suggestedTitle || keyword), 160) || keyword,
+            rationale:
+              sanitizeSeoSuggestionText(
+                String(rec.rationale || 'High-intent feminine lifestyle query not currently covered.'),
+                340
+              ) || 'High-intent feminine lifestyle query not currently covered.',
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => Boolean(x))
+        .slice(0, 18);
+
+      res.json({
+        summary: sanitizeSeoSuggestionText(
+          String(
+            parsed.summary ||
+              `Identified ${recommendations.length} untargeted feminine lifestyle keyword opportunities.`
+          ),
+          320
+        ),
+        recommendations,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')) {
+        res.status(429).json({
+          error:
+            'AI rate limit or quota reached. Please wait a moment or check your API key billing in Settings > Secrets.',
+        });
+        return;
+      }
+      if (
+        msg.includes('403') ||
+        msg.includes('PERMISSION_DENIED') ||
+        msg.includes('API_KEY_INVALID')
+      ) {
+        res.status(403).json({
+          error:
+            'Gemini API key was rejected. Please verify your API key in Settings > Secrets.',
+        });
+        return;
+      }
+      res.status(502).json({
+        error: `AI keyword gap analysis failed: ${msg.slice(0, 220)}`,
       });
     }
   });
@@ -2826,6 +3339,179 @@ async function startServer() {
     }
   });
 
+  app.post('/api/seo/alerts/send-health-email', async (req: Request, res: Response) => {
+    const actor = await verifyAuthorizedEditorOrAdmin(req);
+    if (!actor) {
+      res.status(401).json({ error: 'Authorized editor or admin sign-in required.' });
+      return;
+    }
+
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    const rawRecipients: unknown[] = Array.isArray(req.body?.recipients)
+      ? req.body.recipients
+      : typeof req.body?.recipient === 'string'
+      ? req.body.recipient.split(/[,;\n]+/)
+      : [];
+
+    const recipients = Array.from(
+      new Set(
+        rawRecipients
+          .map((item) => (typeof item === 'string' ? item.trim().toLowerCase() : ''))
+          .filter((addr) => addr.length > 0 && addr.length <= 200 && emailRegex.test(addr))
+      )
+    ).slice(0, 10);
+
+    if (recipients.length === 0) {
+      res.status(400).json({ error: 'At least one valid editor email address is required.' });
+      return;
+    }
+
+    const score = Math.max(0, Math.min(100, Math.round(Number(req.body?.score ?? 0))));
+    const threshold = Math.max(1, Math.min(100, Math.round(Number(req.body?.threshold ?? 85))));
+    const isTest = Boolean(req.body?.isTest);
+    const rawPillars = Array.isArray(req.body?.pillars) ? req.body.pillars : [];
+    const safePillars: Array<{ label: string; score: number; summary: string; detail: string }> =
+      rawPillars
+        .filter((p: unknown): p is Record<string, unknown> => Boolean(p && typeof p === 'object'))
+        .slice(0, 6)
+        .map((p: Record<string, unknown>) => ({
+          label: String(p.label || 'Pillar').slice(0, 80),
+          score: Math.max(0, Math.min(100, Math.round(Number(p.score ?? 0)))),
+          summary: String(p.summary || '').slice(0, 140),
+          detail: String(p.detail || '').slice(0, 180),
+        }));
+
+    if (!isEmailProviderConfigured()) {
+      res.status(503).json({
+        error:
+          'Email delivery is not configured yet. Add RESEND_API_KEY in Settings > Secrets to enable automated alert emails. In-dashboard alerts remain active.',
+      });
+      return;
+    }
+
+    const apiKey = (process.env.RESEND_API_KEY || '').trim();
+    const fromEmail =
+      (process.env.SEO_DIGEST_FROM_EMAIL || '').trim() ||
+      'SoftLifePicks SEO <seo@softlifepicks.com>';
+
+    const gapPoints = Math.max(0, threshold - score);
+    const severityColor = score < 70 ? '#9E3535' : '#8B6524';
+    const severityBg = score < 70 ? '#FDF2F2' : '#FFFBF2';
+    const severityBorder = score < 70 ? '#F1D5D5' : '#EAD7B1';
+
+    const lowestPillar = safePillars.length > 0
+      ? [...safePillars].sort((a, b) => a.score - b.score)[0]
+      : null;
+
+    const pillarRowsHtml = safePillars
+      .map((p) => {
+        const pColor = p.score >= 85 ? '#2D5F36' : p.score >= 70 ? '#8B6524' : '#9E3535';
+        return `<tr>
+          <td style="padding:10px 12px;border-bottom:1px solid #EFE8E1;font-family:Arial,sans-serif;font-size:13px;color:#34312F;">
+            <strong>${escapeDigestHtml(p.label)}</strong>
+            ${p.summary ? `<div style="font-size:11px;color:#7B736C;margin-top:2px;">${escapeDigestHtml(p.summary)}</div>` : ''}
+          </td>
+          <td style="padding:10px 12px;border-bottom:1px solid #EFE8E1;font-family:Arial,sans-serif;font-size:13px;font-weight:700;color:${pColor};text-align:right;white-space:nowrap;">${p.score}/100</td>
+        </tr>`;
+      })
+      .join('');
+
+    const subjectPrefix = isTest ? '[Test] ' : '';
+    const subject = isTest
+      ? `${subjectPrefix}SoftLifePicks SEO Health Alert Check (${score}/100, Threshold ${threshold})`
+      : `SoftLifePicks SEO Alert: Overall Health Score Dropped to ${score}/100 (Below ${threshold})`;
+
+    const html = `<!doctype html><html><body style="font-family:Georgia,serif;background:#FAF7F4;margin:0;padding:24px;color:#34312F;">
+      <div style="max-width:600px;margin:0 auto;background:#FFFFFF;border:1px solid #EAE1D8;border-radius:16px;padding:28px;">
+        <p style="font-family:Arial,sans-serif;font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:#8C715B;margin:0 0 8px;">SoftLifePicks · Automated SEO Health Alert${isTest ? ' (Test)' : ''}</p>
+        <h1 style="font-size:24px;margin:0 0 12px;color:#34312F;">Overall SEO Health Score: ${score}/100</h1>
+        <div style="display:inline-block;padding:6px 12px;border-radius:8px;background:${severityBg};border:1px solid ${severityBorder};font-family:Arial,sans-serif;font-size:12px;font-weight:700;color:${severityColor};margin-bottom:16px;">
+          ${score < threshold ? `${gapPoints} pt${gapPoints === 1 ? '' : 's'} below your ${threshold}/100 threshold` : `Currently above your ${threshold}/100 threshold (test alert)`}
+        </div>
+        ${
+          lowestPillar
+            ? `<p style="font-family:Arial,sans-serif;font-size:13px;color:#4A4643;line-height:1.5;margin:0 0 16px;">
+                <strong>Highest-impact fix:</strong> Improve <strong>${escapeDigestHtml(lowestPillar.label)}</strong> (${lowestPillar.score}/100)${lowestPillar.detail ? ` — ${escapeDigestHtml(lowestPillar.detail)}` : ''}.
+              </p>`
+            : ''
+        }
+        ${
+          pillarRowsHtml
+            ? `<table style="width:100%;border-collapse:collapse;border:1px solid #EAE1D8;border-radius:10px;overflow:hidden;margin:12px 0 20px;">
+                <thead>
+                  <tr style="background:#FAF7F4;">
+                    <th style="padding:9px 12px;text-align:left;font-family:Arial,sans-serif;font-size:11px;text-transform:uppercase;letter-spacing:0.05em;color:#7B736C;">SEO Pillar</th>
+                    <th style="padding:9px 12px;text-align:right;font-family:Arial,sans-serif;font-size:11px;text-transform:uppercase;letter-spacing:0.05em;color:#7B736C;">Score</th>
+                  </tr>
+                </thead>
+                <tbody>${pillarRowsHtml}</tbody>
+              </table>`
+            : ''
+        }
+        <p style="font-family:Arial,sans-serif;font-size:12px;color:#7B736C;margin:18px 0 0;line-height:1.5;">
+          Open your SoftLifePicks Admin Dashboard &rarr; <strong>SEO Command Center</strong> to review affected articles, meta tags, sitemaps, and schema markup.
+        </p>
+      </div>
+    </body></html>`;
+
+    const textLines = [
+      `SoftLifePicks Automated SEO Health Alert${isTest ? ' (Test)' : ''}`,
+      `Overall SEO Health Score: ${score}/100 (Threshold: ${threshold}/100)`,
+      score < threshold
+        ? `Status: ${gapPoints} point(s) below your configured alert threshold.`
+        : `Status: Above threshold (test email verification).`,
+      '',
+      ...(lowestPillar
+        ? [
+            `Highest-Impact Fix: ${lowestPillar.label} (${lowestPillar.score}/100)${lowestPillar.detail ? ` - ${lowestPillar.detail}` : ''}`,
+            '',
+          ]
+        : []),
+      ...safePillars.map((p) => `- ${p.label}: ${p.score}/100${p.summary ? ` (${p.summary})` : ''}`),
+      '',
+      'Open Admin -> SEO Command Center to resolve issues and bring the score back above threshold.',
+    ];
+
+    try {
+      const resp = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: fromEmail,
+          to: recipients,
+          subject,
+          html,
+          text: textLines.join('\n'),
+        }),
+        signal: AbortSignal.timeout(10_000),
+      });
+
+      if (!resp.ok) {
+        const errText = await resp.text().catch(() => '');
+        res.status(502).json({
+          error: `Email delivery failed (HTTP ${resp.status}): ${errText.slice(0, 180)}`,
+        });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        sentAt: new Date().toISOString(),
+        recipients,
+        score,
+        threshold,
+        isTest,
+      });
+    } catch (err) {
+      res.status(502).json({
+        error: `Unable to send health score alert email: ${err instanceof Error ? err.message : 'network error'}`,
+      });
+    }
+  });
+
   app.get('/api/seo/digest/status', async (req: Request, res: Response) => {
     const actor = await verifyAuthorizedEditorOrAdmin(req);
     if (!actor) {
@@ -2981,6 +3667,19 @@ async function startServer() {
       .setHeader('X-Content-Type-Options', 'nosniff')
       .type('text/plain')
       .send(lines.join('\n') + '\n');
+  });
+
+  app.get('/llms.txt', (_req: Request, res: Response) => {
+    const llmsPath = path.resolve(process.cwd(), 'public', 'llms.txt');
+    if (fs.existsSync(llmsPath)) {
+      res
+        .setHeader('Cache-Control', 'public, max-age=3600')
+        .setHeader('X-Content-Type-Options', 'nosniff')
+        .type('text/plain')
+        .sendFile(llmsPath);
+      return;
+    }
+    res.status(404).type('text/plain').send('Not found\n');
   });
 
   app.get('/sitemap.xml', async (req: Request, res: Response) => {
@@ -3507,6 +4206,328 @@ async function startServer() {
       const slice = uniqueUrls.slice(i, i + concurrency);
       const batchOut = await Promise.all(slice.map((u) => probeOneUrl(u)));
       results.push(...batchOut);
+    }
+
+    res.json({
+      checkedAt: new Date().toISOString(),
+      results,
+    });
+  });
+
+  app.post('/api/seo/backlinks/verify', async (req: Request, res: Response) => {
+    const actor = await verifyAuthorizedEditorOrAdmin(req);
+    if (!actor) {
+      res.status(401).json({ error: 'Authorized editor or admin sign-in required.' });
+      return;
+    }
+
+    type BacklinkVerifyInput = { id: string; sourceUrl: string; targetUrl: string };
+    type BacklinkLinkRel = 'dofollow' | 'nofollow' | 'sponsored' | 'ugc' | 'unknown';
+    type BacklinkVerifyOutcome = {
+      id: string;
+      status: 'found' | 'lost' | 'bot-blocked' | 'unreachable';
+      httpStatus: number;
+      anchorText: string;
+      linkRel: BacklinkLinkRel;
+      foundHref: string;
+      detail: string;
+    };
+
+    const rawItems = Array.isArray(req.body?.items) ? req.body.items : [];
+    const items: BacklinkVerifyInput[] = rawItems
+      .filter((item: unknown): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
+      .map((item: Record<string, unknown>) => ({
+        id: typeof item.id === 'string' ? item.id.trim().slice(0, 128) : '',
+        sourceUrl: typeof item.sourceUrl === 'string' ? item.sourceUrl.trim().slice(0, 600) : '',
+        targetUrl: typeof item.targetUrl === 'string' ? item.targetUrl.trim().slice(0, 600) : '',
+      }))
+      .filter((item: BacklinkVerifyInput) => /^[a-zA-Z0-9_-]{1,128}$/.test(item.id) && item.sourceUrl && item.targetUrl)
+      .slice(0, 25);
+
+    if (items.length === 0) {
+      res.status(400).json({ error: 'Provide at least one valid backlink item to verify.' });
+      return;
+    }
+
+    const normalizeHost = (host: string) => host.toLowerCase().replace(/^www\./, '');
+    const normalizePath = (p: string) => (p.length > 1 ? p.replace(/\/+$/, '').toLowerCase() : '/');
+
+    const decodeBasicEntities = (input: string) =>
+      input
+        .replace(/&amp;/g, '&')
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;|&apos;/g, "'")
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    const extractAnchorAttr = (attrs: string, attrName: string): string => {
+      const quoted = new RegExp(`${attrName}\\s*=\\s*(?:"([^"]{0,1000})"|'([^']{0,1000})'|([^\\s>]{1,1000}))`, 'i');
+      const m = attrs.match(quoted);
+      return decodeBasicEntities((m?.[1] ?? m?.[2] ?? m?.[3] ?? '').trim());
+    };
+
+    const parseRel = (rawRel: string): BacklinkLinkRel => {
+      const tokens = rawRel.toLowerCase().split(/\s+/).filter(Boolean);
+      if (tokens.includes('sponsored')) return 'sponsored';
+      if (tokens.includes('ugc')) return 'ugc';
+      if (tokens.includes('nofollow')) return 'nofollow';
+      return 'dofollow';
+    };
+
+    const readHtmlBounded = async (resp: globalThis.Response, maxBytes: number): Promise<string> => {
+      const body = resp.body;
+      if (!body) return '';
+      const reader = body.getReader();
+      const decoder = new TextDecoder('utf-8', { fatal: false });
+      let total = 0;
+      let text = '';
+      try {
+        while (total < maxBytes) {
+          const { done, value } = await reader.read();
+          if (done || !value) break;
+          total += value.byteLength;
+          text += decoder.decode(value, { stream: true });
+          if (total >= maxBytes) {
+            await reader.cancel().catch(() => undefined);
+            break;
+          }
+        }
+        text += decoder.decode();
+      } catch {
+        // Return whatever was safely decoded
+      }
+      return text;
+    };
+
+    const scanHtmlForBacklink = (
+      html: string,
+      pageUrl: string,
+      targetUrlRaw: string
+    ): { found: boolean; href: string; anchorText: string; linkRel: BacklinkLinkRel } | null => {
+      let targetParsed: URL;
+      try {
+        targetParsed = new URL(targetUrlRaw);
+      } catch {
+        return null;
+      }
+      const targetHost = normalizeHost(targetParsed.hostname);
+      const targetPath = normalizePath(targetParsed.pathname);
+      const anchorRegex = /<a\b([^>]{0,2000})>([\s\S]{0,1200}?)<\/a>/gi;
+      let bestMatch: { found: boolean; href: string; anchorText: string; linkRel: BacklinkLinkRel } | null = null;
+      let scanned = 0;
+      let match: RegExpExecArray | null;
+
+      while ((match = anchorRegex.exec(html)) !== null && scanned < 2500) {
+        scanned += 1;
+        const attrs = match[1] || '';
+        const innerRaw = match[2] || '';
+        const rawHref = extractAnchorAttr(attrs, 'href');
+        if (!rawHref || rawHref.startsWith('#') || /^javascript:/i.test(rawHref)) continue;
+
+        let resolved: URL;
+        try {
+          resolved = new URL(rawHref, pageUrl);
+        } catch {
+          continue;
+        }
+        if (resolved.protocol !== 'http:' && resolved.protocol !== 'https:') continue;
+
+        const linkHost = normalizeHost(resolved.hostname);
+        if (linkHost !== targetHost) continue;
+
+        const linkPath = normalizePath(resolved.pathname);
+        const isExactPath = linkPath === targetPath;
+        const isRootTarget = targetPath === '/';
+        const cleanAnchor = decodeBasicEntities(innerRaw.replace(/<[^>]*>/g, ' ')).slice(0, 200);
+        const rel = parseRel(extractAnchorAttr(attrs, 'rel'));
+
+        if (isExactPath || isRootTarget) {
+          return {
+            found: true,
+            href: resolved.toString().slice(0, 600),
+            anchorText: cleanAnchor,
+            linkRel: rel,
+          };
+        }
+
+        if (!bestMatch) {
+          bestMatch = {
+            found: true,
+            href: resolved.toString().slice(0, 600),
+            anchorText: cleanAnchor,
+            linkRel: rel,
+          };
+        }
+      }
+
+      return bestMatch;
+    };
+
+    const verifyOne = async (item: BacklinkVerifyInput): Promise<BacklinkVerifyOutcome> => {
+      const safeStart = await assertSafePublicUrl(item.sourceUrl);
+      if ('error' in safeStart) {
+        return {
+          id: item.id,
+          status: 'unreachable',
+          httpStatus: 0,
+          anchorText: '',
+          linkRel: 'unknown',
+          foundHref: '',
+          detail: safeStart.error.slice(0, 280),
+        };
+      }
+
+      let currentUrl = safeStart.url.toString();
+      const maxRedirects = 3;
+
+      try {
+        for (let hop = 0; hop <= maxRedirects; hop += 1) {
+          const resp = await fetch(currentUrl, {
+            method: 'GET',
+            redirect: 'manual',
+            headers: {
+              'User-Agent': 'SoftLifePicks-BacklinkMonitor/1.0 (+https://softlifepicks.com)',
+              Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.5',
+            },
+            signal: AbortSignal.timeout(7000),
+          });
+
+          if (resp.status >= 300 && resp.status < 400) {
+            const loc = resp.headers.get('location');
+            if (!loc) {
+              return {
+                id: item.id,
+                status: 'unreachable',
+                httpStatus: resp.status,
+                anchorText: '',
+                linkRel: 'unknown',
+                foundHref: '',
+                detail: `Redirect HTTP ${resp.status} without location header.`,
+              };
+            }
+            const nextUrl = new URL(loc, currentUrl).toString();
+            const safeNext = await assertSafePublicUrl(nextUrl);
+            if ('error' in safeNext) {
+              return {
+                id: item.id,
+                status: 'unreachable',
+                httpStatus: resp.status,
+                anchorText: '',
+                linkRel: 'unknown',
+                foundHref: '',
+                detail: `Redirect blocked: ${safeNext.error}`.slice(0, 280),
+              };
+            }
+            currentUrl = safeNext.url.toString();
+            continue;
+          }
+
+          if (resp.status === 404 || resp.status === 410) {
+            return {
+              id: item.id,
+              status: 'lost',
+              httpStatus: resp.status,
+              anchorText: '',
+              linkRel: 'unknown',
+              foundHref: '',
+              detail: `Referring page returned HTTP ${resp.status} (page removed).`,
+            };
+          }
+
+          if ([403, 429, 503, 999].includes(resp.status)) {
+            return {
+              id: item.id,
+              status: 'bot-blocked',
+              httpStatus: resp.status,
+              anchorText: '',
+              linkRel: 'unknown',
+              foundHref: '',
+              detail: `HTTP ${resp.status} — site blocks automated checks; verify manually.`,
+            };
+          }
+
+          if (resp.status < 200 || resp.status >= 300) {
+            return {
+              id: item.id,
+              status: 'unreachable',
+              httpStatus: resp.status,
+              anchorText: '',
+              linkRel: 'unknown',
+              foundHref: '',
+              detail: `Referring page returned HTTP ${resp.status}.`,
+            };
+          }
+
+          const contentType = (resp.headers.get('content-type') || '').toLowerCase();
+          if (contentType && !contentType.includes('html') && !contentType.includes('xml') && !contentType.includes('text')) {
+            return {
+              id: item.id,
+              status: 'unreachable',
+              httpStatus: resp.status,
+              anchorText: '',
+              linkRel: 'unknown',
+              foundHref: '',
+              detail: `Non-HTML content type (${contentType.slice(0, 60)}).`,
+            };
+          }
+
+          const html = await readHtmlBounded(resp, 1_200_000);
+          const found = scanHtmlForBacklink(html, currentUrl, item.targetUrl);
+          if (found) {
+            return {
+              id: item.id,
+              status: 'found',
+              httpStatus: resp.status,
+              anchorText: found.anchorText,
+              linkRel: found.linkRel,
+              foundHref: found.href,
+              detail: `Live ${found.linkRel} link verified (${resp.status} OK).`,
+            };
+          }
+
+          return {
+            id: item.id,
+            status: 'lost',
+            httpStatus: resp.status,
+            anchorText: '',
+            linkRel: 'unknown',
+            foundHref: '',
+            detail: 'Page loaded (200 OK) but link to SoftLifePicks was not found.',
+          };
+        }
+
+        return {
+          id: item.id,
+          status: 'unreachable',
+          httpStatus: 0,
+          anchorText: '',
+          linkRel: 'unknown',
+          foundHref: '',
+          detail: 'Too many redirects on referring URL.',
+        };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Connection failed';
+        const isTimeout = /timeout|abort/i.test(msg);
+        return {
+          id: item.id,
+          status: 'unreachable',
+          httpStatus: 0,
+          anchorText: '',
+          linkRel: 'unknown',
+          foundHref: '',
+          detail: isTimeout ? 'Timed out after 7s.' : `Unreachable: ${msg.slice(0, 110)}`,
+        };
+      }
+    };
+
+    const results: BacklinkVerifyOutcome[] = [];
+    const concurrency = 4;
+    for (let i = 0; i < items.length; i += concurrency) {
+      const slice = items.slice(i, i + concurrency);
+      const batch = await Promise.all(slice.map((item) => verifyOne(item)));
+      results.push(...batch);
     }
 
     res.json({

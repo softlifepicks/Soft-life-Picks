@@ -552,6 +552,9 @@
         "top10DropCount": { "type": "number" },
         "emailAlertsEnabled": { "type": "boolean" },
         "recipientEmail": { "type": "string", "maxLength": 200 },
+        "healthScoreThreshold": { "type": "number" },
+        "healthScoreEmailEnabled": { "type": "boolean" },
+        "editorEmails": { "type": "string", "maxLength": 600 },
         "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -619,6 +622,99 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "keyword", "competitorId", "competitorName", "competitorDomain", "ourPosition", "competitorPosition", "monthlyVolume", "checkedDate", "recordedBy", "createdAt", "updatedAt"]
+    },
+    "SeoKeywordGap": {
+      "title": "SeoKeywordGap",
+      "description": "Recommended high-potential feminine lifestyle keyword gap not yet targeted on SoftLifePicks.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "keyword": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "intent": { "type": "string", "enum": ["Commercial", "Transactional", "Informational"] },
+        "priority": { "type": "string", "enum": ["High", "Medium", "Low"] },
+        "suggestedFormat": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "suggestedTitle": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "rationale": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "status": { "type": "string", "enum": ["saved", "planned", "assigned", "dismissed"] },
+        "source": { "type": "string", "enum": ["ai", "competitor", "manual"] },
+        "difficulty": { "type": "number" },
+        "opportunityScore": { "type": "number" },
+        "volumeLabel": { "type": "string", "maxLength": 60 },
+        "assignedArticleId": { "type": "string", "maxLength": 128 },
+        "assignedArticleTitle": { "type": "string", "maxLength": 240 },
+        "recordedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "keyword", "category", "intent", "priority", "suggestedFormat", "suggestedTitle", "rationale", "status", "source", "difficulty", "opportunityScore", "volumeLabel", "recordedBy", "createdAt", "updatedAt"]
+    },
+    "SeoDailySnapshot": {
+      "title": "SeoDailySnapshot",
+      "description": "Daily snapshot of SoftLifePicks overall SEO health score, pillar scores, and organic/total traffic for 30-day trend tracking.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$" },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$" },
+        "seoScore": { "type": "number" },
+        "keywordScore": { "type": "number" },
+        "metaScore": { "type": "number" },
+        "schemaScore": { "type": "number" },
+        "sitemapScore": { "type": "number" },
+        "googleTraffic": { "type": "number" },
+        "totalViews": { "type": "number" },
+        "source": { "type": "string", "enum": ["auto", "manual"] },
+        "recordedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "date", "seoScore", "keywordScore", "metaScore", "schemaScore", "sitemapScore", "googleTraffic", "totalViews", "source", "recordedBy", "createdAt", "updatedAt"]
+    },
+    "SeoBacklink": {
+      "title": "SeoBacklink",
+      "description": "Tracked referring domain and backlink pointing to a SoftLifePicks review article, with live verification status for new and lost links.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "referringDomain": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "sourceUrl": { "type": "string", "minLength": 8, "maxLength": 600 },
+        "targetUrl": { "type": "string", "minLength": 8, "maxLength": 600 },
+        "articleId": { "type": "string", "maxLength": 128 },
+        "articleTitle": { "type": "string", "maxLength": 240 },
+        "anchorText": { "type": "string", "maxLength": 200 },
+        "linkRel": { "type": "string", "enum": ["dofollow", "nofollow", "sponsored", "ugc", "unknown"] },
+        "status": { "type": "string", "enum": ["new", "active", "lost", "bot-blocked", "unreachable"] },
+        "firstSeenDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$" },
+        "lastCheckedAt": { "type": "string", "maxLength": 64 },
+        "lastSeenAt": { "type": "string", "maxLength": 64 },
+        "lostAt": { "type": "string", "maxLength": 64 },
+        "httpStatus": { "type": "number" },
+        "lastCheckDetail": { "type": "string", "maxLength": 300 },
+        "source": { "type": "string", "enum": ["manual", "csv", "auto-scan"] },
+        "notes": { "type": "string", "maxLength": 400 },
+        "recordedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "referringDomain", "sourceUrl", "targetUrl", "linkRel", "status", "firstSeenDate", "lastCheckedAt", "lastSeenAt", "lostAt", "httpStatus", "lastCheckDetail", "source", "recordedBy", "createdAt", "updatedAt"]
+    },
+    "SiteTag": {
+      "title": "SiteTag",
+      "description": "Validated tracking, analytics, or search-engine verification tag managed from the SEO dashboard and injected into document head when enabled.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "type": { "type": "string", "enum": ["ga4", "gtm", "google_ads", "google_verify", "bing_verify", "pinterest_verify", "meta_pixel", "custom_meta"] },
+        "value": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "metaName": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9._:\\-]*$" },
+        "placement": { "type": "string", "enum": ["head"] },
+        "enabled": { "type": "boolean" },
+        "recordedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "label", "type", "value", "placement", "enabled", "recordedBy", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -737,6 +833,22 @@
     "/seoCompetitorRankings/{rankingId}": {
       "schema": { "$ref": "#/entities/SeoCompetitorRanking" },
       "description": "Head-to-head keyword ranking comparisons against competitors."
+    },
+    "/seoKeywordGaps/{gapId}": {
+      "schema": { "$ref": "#/entities/SeoKeywordGap" },
+      "description": "Saved and dismissed high-potential feminine lifestyle keyword gap recommendations."
+    },
+    "/seoDailySnapshots/{dateKey}": {
+      "schema": { "$ref": "#/entities/SeoDailySnapshot" },
+      "description": "Daily SEO health score and traffic snapshots keyed by YYYY-MM-DD for 30-day trend charts."
+    },
+    "/seoBacklinks/{backlinkId}": {
+      "schema": { "$ref": "#/entities/SeoBacklink" },
+      "description": "Tracked referring domains and backlinks for SoftLifePicks review articles with automated new/lost verification."
+    },
+    "/siteTags/{tagId}": {
+      "schema": { "$ref": "#/entities/SiteTag" },
+      "description": "Validated Google Analytics, Tag Manager, Ads, Meta Pixel, and verification tags managed from the SEO dashboard."
     }
   }
 }

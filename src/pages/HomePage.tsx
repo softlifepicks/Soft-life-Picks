@@ -15,6 +15,7 @@ import { NewsletterSection } from '../components/NewsletterSection';
 import { WriterOfTheMonthCard } from '../components/WriterOfTheMonthCard';
 import { ScrollReveal } from '../components/ScrollReveal';
 import { AdSlot } from '../components/ads/AdSlot';
+import { SoftLifeQuizFinder } from '../components/SoftLifeQuizFinder';
 
 export function HomePage() {
   const { categories, products, articles, articleStats, globalSettings, homepageSettings } =
@@ -297,6 +298,9 @@ export function HomePage() {
           </div>
         </section>
       )}
+
+      {/* Interactive Quiz Finder */}
+      <SoftLifeQuizFinder />
 
       {/* Latest Reviews */}
       {homepageSettings.showLatestReviews &&

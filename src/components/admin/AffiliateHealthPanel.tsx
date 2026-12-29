@@ -1,8 +1,10 @@
 import { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
   Download,
   ExternalLink,
   Pause,
@@ -18,17 +20,18 @@ import {
   type LinkHealthStatus,
 } from '../../lib/affiliateHealth';
 import type { UrlFixProposal } from '../../lib/affiliateUrlFixer';
-import type { AffiliateLink, Product } from '../../types/cms';
+import type { AffiliateLink, Article, Product } from '../../types/cms';
 
 export interface AffiliateHealthRowItem {
   key: string;
-  source: 'tracked' | 'product';
+  source: 'tracked' | 'product' | 'article';
   label: string;
   network: string;
   destinationUrl: string;
   active: boolean;
   link?: AffiliateLink;
   product?: Product;
+  article?: Article;
 }
 
 interface AffiliateHealthPanelProps {
@@ -124,6 +127,7 @@ export function AffiliateHealthPanel({
 }: AffiliateHealthPanelProps) {
   const [filter, setFilter] = useState<'all' | 'broken' | 'warning' | 'healthy' | 'unchecked'>('all');
   const [query, setQuery] = useState('');
+  const [copiedReport, setCopiedReport] = useState(false);
 
   const fixTargets = useMemo(
     () =>
@@ -203,11 +207,44 @@ export function AffiliateHealthPanel({
     );
   };
 
+  const handleCopyIssuesReport = async () => {
+    if (issueItems.length === 0) return;
+    const lines = [
+      `SoftLifePicks Affiliate Link Health Report (${new Date().toLocaleDateString()})`,
+      `Issues flagged: ${counts.broken} broken, ${counts.warning} warning`,
+      '',
+      ...issueItems.map((item) => {
+        const res = resultsById[item.key];
+        const statusLabel = (res?.status || 'issue').toUpperCase();
+        const code = res?.statusCode ?? 'ERR';
+        const reason = res?.reason || 'Check URL';
+        const sourceLabel =
+          item.source === 'article' ? 'Article' : item.source === 'product' ? 'Product' : 'Tracked';
+        return `[${statusLabel} ${code}] (${sourceLabel}) ${item.label}\n  URL: ${item.destinationUrl}\n  Reason: ${reason}`;
+      }),
+    ];
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      setCopiedReport(true);
+      window.setTimeout(() => setCopiedReport(false), 2400);
+    } catch {
+      // Ignore clipboard failures in restricted contexts
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* KPI Summary Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-        <div className="bg-white border border-[#E5DBD1] rounded-2xl p-4">
+        <button
+          type="button"
+          onClick={() => setFilter((prev) => (prev === 'healthy' ? 'all' : 'healthy'))}
+          className={`text-left bg-white border rounded-2xl p-4 transition-colors cursor-pointer ${
+            filter === 'healthy'
+              ? 'border-[#2D5F36] ring-1 ring-[#2D5F36]/20'
+              : 'border-[#E5DBD1] hover:border-[#2D5F36]/50'
+          }`}
+        >
           <div className="flex items-center justify-between text-[11px] uppercase tracking-wider font-medium text-[#7B736C]">
             <span>Healthy Links</span>
             <CheckCircle2 className="w-3.5 h-3.5 text-[#2D5F36]" />
@@ -216,9 +253,17 @@ export function AffiliateHealthPanel({
             {counts.healthy}
           </p>
           <p className="text-[11px] text-[#7B736C] mt-1">Returning HTTP 2xx cleanly</p>
-        </div>
+        </button>
 
-        <div className="bg-white border border-[#E5DBD1] rounded-2xl p-4">
+        <button
+          type="button"
+          onClick={() => setFilter((prev) => (prev === 'warning' ? 'all' : 'warning'))}
+          className={`text-left bg-white border rounded-2xl p-4 transition-colors cursor-pointer ${
+            filter === 'warning'
+              ? 'border-[#C9A35B] ring-1 ring-[#C9A35B]/25'
+              : 'border-[#E5DBD1] hover:border-[#C9A35B]/60'
+          }`}
+        >
           <div className="flex items-center justify-between text-[11px] uppercase tracking-wider font-medium text-[#7B736C]">
             <span>Warnings</span>
             <AlertTriangle className="w-3.5 h-3.5 text-[#6B4F1D]" />
@@ -227,9 +272,17 @@ export function AffiliateHealthPanel({
             {counts.warning}
           </p>
           <p className="text-[11px] text-[#7B736C] mt-1">Bot check, redirect, or missing tag</p>
-        </div>
+        </button>
 
-        <div className="bg-white border border-[#E5DBD1] rounded-2xl p-4">
+        <button
+          type="button"
+          onClick={() => setFilter((prev) => (prev === 'broken' ? 'all' : 'broken'))}
+          className={`text-left bg-white border rounded-2xl p-4 transition-colors cursor-pointer ${
+            filter === 'broken'
+              ? 'border-[#9E3535] ring-1 ring-[#9E3535]/20'
+              : 'border-[#E5DBD1] hover:border-[#9E3535]/50'
+          }`}
+        >
           <div className="flex items-center justify-between text-[11px] uppercase tracking-wider font-medium text-[#7B736C]">
             <span>Broken / Dead</span>
             <ShieldAlert className="w-3.5 h-3.5 text-[#9E3535]" />
@@ -238,7 +291,7 @@ export function AffiliateHealthPanel({
             {counts.broken}
           </p>
           <p className="text-[11px] text-[#7B736C] mt-1">404, 410, timeout, or DNS errors</p>
-        </div>
+        </button>
 
         <div className="bg-white border border-[#E5DBD1] rounded-2xl p-4">
           <div className="flex items-center justify-between text-[11px] uppercase tracking-wider font-medium text-[#7B736C]">
@@ -275,15 +328,29 @@ export function AffiliateHealthPanel({
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {issueItems.length > 0 && (
-              <button
-                type="button"
-                disabled={scanning}
-                onClick={() => void onRunScan(issueItems)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white border border-[#DFD5CA] text-xs font-medium text-[#34312F] hover:border-[#A56572] disabled:opacity-60 cursor-pointer"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${scanning ? 'animate-spin' : ''}`} />
-                <span>Re-check Issues ({issueItems.length})</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyIssuesReport()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white border border-[#DFD5CA] text-xs font-medium text-[#34312F] hover:border-[#A56572] cursor-pointer"
+                >
+                  {copiedReport ? (
+                    <Check className="w-3.5 h-3.5 text-[#2D5F36]" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  <span>{copiedReport ? 'Copied Report' : 'Copy Issues Report'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={scanning}
+                  onClick={() => void onRunScan(issueItems)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white border border-[#DFD5CA] text-xs font-medium text-[#34312F] hover:border-[#A56572] disabled:opacity-60 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${scanning ? 'animate-spin' : ''}`} />
+                  <span>Re-check Issues ({issueItems.length})</span>
+                </button>
+              </>
             )}
             <button
               type="button"
@@ -409,6 +476,16 @@ export function AffiliateHealthPanel({
                         <span className="px-2 py-0.5 rounded-full bg-[#FAF7F4] border border-[#EAE1D8] text-[#6B645E] text-[10px] font-medium">
                           {item.network}
                         </span>
+                        {item.source === 'article' && (
+                          <span className="px-2 py-0.5 rounded-full bg-[#F8F1F2] border border-[#E6CFD4] text-[#7D4652] text-[10px] font-medium">
+                            Article
+                          </span>
+                        )}
+                        {item.source === 'product' && (
+                          <span className="px-2 py-0.5 rounded-full bg-[#FAF7F4] border border-[#DFD5CA] text-[#6B645E] text-[10px] font-medium">
+                            Product
+                          </span>
+                        )}
                         {item.source === 'tracked' && !item.active && (
                           <span className="px-2 py-0.5 rounded-full bg-[#EFE8E1] text-[#6B645E] text-[10px] font-medium">
                             Paused

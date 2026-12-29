@@ -74,6 +74,7 @@ import { SeoBulkEditorTab } from '../../components/admin/SeoBulkEditorTab';
 import { SeoTagsManagerTab } from '../../components/admin/SeoTagsManagerTab';
 import { collectFlaggedReviewTargets } from '../../lib/seoAutoFix';
 import { runContentAudit } from '../../lib/seoContentAudit';
+import { loadLinkHealthStore } from '../../lib/affiliateHealth';
 import type { SeoAlertConfig, SeoHealthSnapshot } from '../../lib/seoDropAlerts';
 
 interface AdminSeoViewProps {
@@ -84,6 +85,7 @@ interface AdminSeoViewProps {
   authors?: PublicAuthor[];
   canEditGlobal: boolean;
   onEditArticle: (articleId?: string) => void;
+  onNavigateAffiliateHealth?: () => void;
   onRefresh: () => Promise<void>;
 }
 
@@ -98,9 +100,11 @@ export function AdminSeoView({
   authors = [],
   canEditGlobal,
   onEditArticle,
+  onNavigateAffiliateHealth,
   onRefresh,
 }: AdminSeoViewProps) {
   const [activeTab, setActiveTab] = useState<SeoTab>('overview');
+  const [navQuery, setNavQuery] = useState('');
   const [form, setForm] = useState<GlobalSettingsData>(globalSettings);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -442,8 +446,53 @@ export function AdminSeoView({
     },
   ];
 
+  const affiliateHealthSummary = useMemo(() => {
+    const store = loadLinkHealthStore();
+    let broken = 0;
+    let warning = 0;
+    Object.values(store.resultsById).forEach((res) => {
+      if (res?.status === 'broken') broken += 1;
+      else if (res?.status === 'warning') warning += 1;
+    });
+    return { broken, warning, lastScanAt: store.lastScanAt };
+  }, []);
+
+  const tabGroups: Array<{ id: string; label: string; tabIds: SeoTab[] }> = [
+    { id: 'setup', label: 'Health & Setup', tabIds: ['overview', 'tags', 'redirects'] },
+    {
+      id: 'content',
+      label: 'Content & Speed',
+      tabIds: ['bulk-editor', 'ai-grader', 'content-audit', 'meta-validator', 'links'],
+    },
+    {
+      id: 'growth',
+      label: 'Rankings & Growth',
+      tabIds: ['competitors', 'keyword-gaps', 'research', 'keywords', 'backlinks'],
+    },
+    { id: 'schema', label: 'Schema & Catalog', tabIds: ['schema', 'serp', 'matrix'] },
+  ];
+
+  const tabsById = new Map(tabs.map((t) => [t.id, t]));
+  const normalizedNavQuery = navQuery.trim().toLowerCase();
+  const visibleGroups = tabGroups
+    .map((group) => {
+      const items = group.tabIds
+        .map((id) => tabsById.get(id))
+        .filter((item): item is (typeof tabs)[number] => Boolean(item))
+        .filter((item) =>
+          !normalizedNavQuery
+            ? true
+            : item.label.toLowerCase().includes(normalizedNavQuery) ||
+              group.label.toLowerCase().includes(normalizedNavQuery)
+        );
+      const alertTotal = items.reduce((sum, item) => sum + (item.badge || 0), 0);
+      const hasDanger = items.some((item) => item.badgeTone === 'danger' && (item.badge || 0) > 0);
+      return { ...group, items, alertTotal, hasDanger };
+    })
+    .filter((group) => group.items.length > 0);
+
   return (
-    <div className="max-w-6xl space-y-6">
+    <div className="max-w-7xl space-y-6">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -454,6 +503,21 @@ export function AdminSeoView({
         </div>
 
         <div className="flex items-center gap-2.5 text-xs shrink-0">
+          {onNavigateAffiliateHealth && (
+            <button
+              type="button"
+              onClick={onNavigateAffiliateHealth}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white border border-[#DFD5CA] rounded-lg text-[#34312F] hover:border-[#A56572] cursor-pointer"
+            >
+              <Link2 className="w-3.5 h-3.5 text-[#A56572]" />
+              <span>Link Health</span>
+              {affiliateHealthSummary.broken > 0 && (
+                <span className="px-1.5 py-0.5 rounded bg-[#FDF2F2] text-[#9E3535] text-[10px] font-semibold tabular-nums leading-none">
+                  {affiliateHealthSummary.broken}
+                </span>
+              )}
+            </button>
+          )}
           <a
             href="/sitemap.xml"
             target="_blank"
@@ -509,44 +573,164 @@ export function AdminSeoView({
         </div>
       )}
 
-      {/* Tab Navigation */}
-      <nav
-        aria-label="SEO tools navigation"
-        className="flex items-center gap-1 overflow-x-auto border-b border-[#EAE1D8] pb-px"
-      >
-        {tabs.map((tab) => {
-          const Icon = tab.icon;
-          const active = activeTab === tab.id;
-          return (
+      {/* Affiliate Dead-Link Alert Banner */}
+      {onNavigateAffiliateHealth &&
+        (affiliateHealthSummary.broken > 0 || affiliateHealthSummary.warning > 0) && (
+          <div
+            className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 rounded-xl border text-xs ${
+              affiliateHealthSummary.broken > 0
+                ? 'bg-[#FDF2F2] border-[#F1D5D5] text-[#9E3535]'
+                : 'bg-[#FFFBF2] border-[#EAD7B1] text-[#6B4F1D]'
+            }`}
+          >
+            <div className="flex items-center gap-2 font-medium">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>
+                Last affiliate scan flagged{' '}
+                {affiliateHealthSummary.broken > 0
+                  ? `${affiliateHealthSummary.broken} broken`
+                  : ''}
+                {affiliateHealthSummary.broken > 0 && affiliateHealthSummary.warning > 0
+                  ? ' and '
+                  : ''}
+                {affiliateHealthSummary.warning > 0
+                  ? `${affiliateHealthSummary.warning} warning`
+                  : ''}{' '}
+                outbound link{affiliateHealthSummary.broken + affiliateHealthSummary.warning === 1 ? '' : 's'}.
+              </span>
+            </div>
             <button
-              key={tab.id}
               type="button"
-              onClick={() => setActiveTab(tab.id)}
-              className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs font-medium whitespace-nowrap border-b-2 transition-colors cursor-pointer ${
-                active
-                  ? 'border-[#A56572] text-[#34312F]'
-                  : 'border-transparent text-[#6B645E] hover:text-[#34312F] hover:border-[#DFD5CA]'
-              }`}
+              onClick={onNavigateAffiliateHealth}
+              className="px-3 py-1.5 bg-white border border-current/25 rounded-lg font-medium hover:opacity-90 cursor-pointer shrink-0"
             >
-              <Icon className={`w-3.5 h-3.5 ${active ? 'text-[#A56572]' : 'text-[#8A8078]'}`} />
-              <span>{tab.label}</span>
-              {typeof tab.badge === 'number' && tab.badge > 0 && (
-                <span
-                  className={`px-1.5 py-0.5 rounded text-[10px] font-semibold tabular-nums ${
-                    tab.badgeTone === 'danger'
-                      ? 'bg-[#FDF2F2] text-[#9E3535] border border-[#F1D5D5]'
-                      : tab.badgeTone === 'warn'
-                      ? 'bg-[#FFFBF2] text-[#6B4F1D] border border-[#EAD7B1]'
-                      : 'bg-[#F3ECE6] text-[#5E5751]'
-                  }`}
-                >
-                  {tab.badge}
-                </span>
-              )}
+              Inspect Dead Links
             </button>
-          );
-        })}
-      </nav>
+          </div>
+        )}
+
+      {/* Mobile Grouped Tool Selector */}
+      <div className="lg:hidden bg-white border border-[#EAE1D8] rounded-xl p-3 flex items-center gap-3">
+        <label htmlFor="seo-tool-select" className="text-xs font-medium text-[#6B645E] shrink-0">
+          SEO Tool
+        </label>
+        <select
+          id="seo-tool-select"
+          value={activeTab}
+          onChange={(e) => setActiveTab(e.target.value as SeoTab)}
+          className="flex-1 min-w-0 px-3 py-2 bg-[#FAF7F4] border border-[#DFD5CA] rounded-lg text-xs font-medium text-[#34312F] focus:outline-none focus:border-[#A56572]"
+        >
+          {tabGroups.map((group) => (
+            <optgroup key={group.id} label={group.label}>
+              {group.tabIds.map((id) => {
+                const tab = tabsById.get(id);
+                if (!tab) return null;
+                return (
+                  <option key={tab.id} value={tab.id}>
+                    {tab.label}
+                    {typeof tab.badge === 'number' && tab.badge > 0 ? ` (${tab.badge})` : ''}
+                  </option>
+                );
+              })}
+            </optgroup>
+          ))}
+        </select>
+      </div>
+
+      {/* Desktop Grouped Sidebar + Active Panel */}
+      <div className="flex flex-col lg:flex-row gap-6 items-start">
+        <aside
+          aria-label="SEO tools navigation"
+          className="hidden lg:block w-64 shrink-0 sticky top-6 bg-white border border-[#EAE1D8] rounded-2xl p-3 space-y-4"
+        >
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-[#8A8078] absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="search"
+              value={navQuery}
+              onChange={(e) => setNavQuery(e.target.value)}
+              placeholder="Filter SEO tools..."
+              aria-label="Filter SEO tools"
+              className="w-full pl-8 pr-7 py-2 bg-[#FAF7F4] border border-[#E5DBD1] rounded-lg text-xs text-[#34312F] placeholder:text-[#8A8078] focus:outline-none focus:border-[#A56572]"
+            />
+            {navQuery && (
+              <button
+                type="button"
+                onClick={() => setNavQuery('')}
+                aria-label="Clear SEO tool filter"
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-[#8A8078] hover:text-[#34312F] cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          <nav className="space-y-4">
+            {visibleGroups.map((group) => (
+              <div key={group.id} className="space-y-1">
+                <div className="px-2.5 flex items-center justify-between text-[10px] uppercase tracking-widest font-semibold text-[#8A8078]">
+                  <span>{group.label}</span>
+                  {group.alertTotal > 0 && (
+                    <span
+                      className={`tabular-nums ${
+                        group.hasDanger ? 'text-[#9E3535]' : 'text-[#8C715B]'
+                      }`}
+                    >
+                      {group.alertTotal}
+                    </span>
+                  )}
+                </div>
+                <div className="space-y-0.5">
+                  {group.items.map((tab) => {
+                    const Icon = tab.icon;
+                    const active = activeTab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setActiveTab(tab.id)}
+                        className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer text-left border-l-2 ${
+                          active
+                            ? 'bg-[#F8F1F2] border-[#A56572] text-[#34312F]'
+                            : 'border-transparent text-[#5E5751] hover:bg-[#FAF7F4] hover:text-[#34312F]'
+                        }`}
+                      >
+                        <span className="inline-flex items-center gap-2 min-w-0">
+                          <Icon
+                            className={`w-3.5 h-3.5 shrink-0 ${
+                              active ? 'text-[#A56572]' : 'text-[#8A8078]'
+                            }`}
+                          />
+                          <span className="truncate">{tab.label}</span>
+                        </span>
+                        {typeof tab.badge === 'number' && tab.badge > 0 && (
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-semibold tabular-nums shrink-0 ${
+                              tab.badgeTone === 'danger'
+                                ? 'bg-[#FDF2F2] text-[#9E3535] border border-[#F1D5D5]'
+                                : tab.badgeTone === 'warn'
+                                ? 'bg-[#FFFBF2] text-[#6B4F1D] border border-[#EAD7B1]'
+                                : 'bg-[#F3ECE6] text-[#5E5751]'
+                            }`}
+                          >
+                            {tab.badge}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+            {visibleGroups.length === 0 && (
+              <p className="px-2.5 py-4 text-xs text-center text-[#8A8078]">
+                No SEO tools match &ldquo;{navQuery}&rdquo;.
+              </p>
+            )}
+          </nav>
+        </aside>
+
+        <div className="flex-1 min-w-0 w-full space-y-6">
 
       {/* TAB: Overview & Audit */}
       {activeTab === 'overview' && (
@@ -1294,6 +1478,8 @@ export function AdminSeoView({
           </div>
         </section>
       )}
+        </div>
+      </div>
 
       <SeoArticleQuickEditModal
         article={quickEditArticle}

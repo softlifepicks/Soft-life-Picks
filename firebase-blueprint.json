@@ -715,6 +715,66 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "label", "type", "value", "placement", "enabled", "recordedBy", "createdAt", "updatedAt"]
+    },
+    "LandingPage": {
+      "title": "LandingPage",
+      "description": "Standalone private campaign landing page accessible only via its direct shareable URL (/lp/{slug}). Never listed in public navigation, search, or sitemaps.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-z0-9\\-]+$" },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-z0-9\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "campaignLabel": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "enum": ["draft", "published"] },
+        "metaDescription": { "type": "string", "maxLength": 320 },
+        "ogImage": { "type": "string", "maxLength": 2000 },
+        "hideSiteChrome": { "type": "boolean" },
+        "showDisclosure": { "type": "boolean" },
+        "disclosureText": { "type": "string", "maxLength": 320 },
+        "theme": { "type": "object" },
+        "blocks": { "type": "array" },
+        "abTest": { "type": "object", "description": "Optional A/B variation testing configuration and Variation B layout/theme sharing the same /lp/{slug} URL." },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "slug", "title", "campaignLabel", "status", "metaDescription", "hideSiteChrome", "showDisclosure", "theme", "blocks", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "LandingPageAbStat": {
+      "title": "LandingPageAbStat",
+      "description": "Anonymous aggregate view and conversion counters for landing page A/B tests keyed by landing page slug (strict +1 public increments, admin/editor list and reset).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-z0-9\\-]+$" },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-z0-9\\-]+$" },
+        "viewsA": { "type": "number" },
+        "conversionsA": { "type": "number" },
+        "viewsB": { "type": "number" },
+        "conversionsB": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "slug", "viewsA", "conversionsA", "viewsB", "conversionsB", "updatedAt"]
+    },
+    "LandingPageHeatmapClick": {
+      "title": "LandingPageHeatmapClick",
+      "description": "Anonymous visitor click coordinate event for landing page A/B heatmap visualization (public create on published pages only, strictly admin/editor read and delete, immutable).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-z0-9\\-]+$" },
+        "variant": { "type": "string", "enum": ["A", "B"] },
+        "xPct": { "type": "number" },
+        "yPct": { "type": "number" },
+        "blockId": { "type": "string", "maxLength": 80 },
+        "blockType": { "type": "string", "enum": ["hero", "text", "image", "product-grid", "features", "testimonial", "faq", "cta", "divider", "footer", "other"] },
+        "blockX": { "type": "number" },
+        "blockY": { "type": "number" },
+        "targetKind": { "type": "string", "enum": ["cta", "link", "image", "content"] },
+        "targetLabel": { "type": "string", "maxLength": 80 },
+        "device": { "type": "string", "enum": ["desktop", "mobile"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "slug", "variant", "xPct", "yPct", "blockId", "blockType", "blockX", "blockY", "targetKind", "device", "createdAt"]
     }
   },
   "firestore": {
@@ -849,6 +909,18 @@
     "/siteTags/{tagId}": {
       "schema": { "$ref": "#/entities/SiteTag" },
       "description": "Validated Google Analytics, Tag Manager, Ads, Meta Pixel, and verification tags managed from the SEO dashboard."
+    },
+    "/landingPages/{slug}": {
+      "schema": { "$ref": "#/entities/LandingPage" },
+      "description": "Direct-link-only campaign landing pages keyed by slug. Public single-doc get only when published; no public list/enumeration."
+    },
+    "/landingPageAbStats/{slug}": {
+      "schema": { "$ref": "#/entities/LandingPageAbStat" },
+      "description": "Anonymous A/B test view and conversion counters per landing page slug (strict +1 increments, no public list)."
+    },
+    "/landingPageHeatmapClicks/{clickId}": {
+      "schema": { "$ref": "#/entities/LandingPageHeatmapClick" },
+      "description": "Immutable anonymous click coordinate events per landing page variant for A/B heatmap visualization (admin/editor read and delete only)."
     }
   }
 }

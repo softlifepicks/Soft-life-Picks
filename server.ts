@@ -1693,6 +1693,459 @@ async function startServer() {
     res.json({ state, running: affiliateCronRunning });
   });
 
+  const HEAD_WORKER_CONCURRENCY = 6;
+  const HEAD_WORKER_TIMEOUT_MS = 5000;
+  const HEAD_WORKER_DEFAULT_MAX_REDIRECTS = 5;
+  const HEAD_WORKER_HARD_MAX_REDIRECTS = 6;
+
+  interface ServerHeadWorkerHop {
+    hopIndex: number;
+    url: string;
+    method: 'HEAD';
+    statusCode: number | null;
+    statusClass: '2xx' | '3xx' | '4xx' | '5xx' | 'error';
+    latencyMs: number;
+    location: string;
+    serverHeader: string;
+    contentType: string;
+    error: string;
+  }
+
+  interface ServerHeadWorkerResult {
+    id: string;
+    url: string;
+    finalUrl: string;
+    finalStatusCode: number | null;
+    finalStatusClass: '2xx' | '3xx' | '4xx' | '5xx' | 'error';
+    redirectCount: number;
+    totalLatencyMs: number;
+    hops: ServerHeadWorkerHop[];
+    hasLoop: boolean;
+    hasCrossDomainRedirect: boolean;
+    hasAffiliateTagPreserved: boolean | null;
+    note: string;
+    error: string;
+    checkedAt: string;
+  }
+
+  function classifyHttpStatus(code: number | null): '2xx' | '3xx' | '4xx' | '5xx' | 'error' {
+    if (code === null) return 'error';
+    if (code >= 200 && code < 300) return '2xx';
+    if (code >= 300 && code < 400) return '3xx';
+    if (code >= 400 && code < 500) return '4xx';
+    if (code >= 500 && code < 600) return '5xx';
+    return 'error';
+  }
+
+  function extractAffiliateTagSignal(urlObj: URL): string | null {
+    const keys = ['tag', 'ascsubtag', 'aff', 'affid', 'aff_id', 'ref', 'irgwc', 'irclickid', 'cjevent', 'awc'];
+    for (const k of keys) {
+      const v = urlObj.searchParams.get(k);
+      if (v && v.trim()) return `${k}=${v.trim()}`;
+    }
+    return null;
+  }
+
+  async function traceAffiliateUrlWithHeadWorker(
+    id: string,
+    rawUrl: string,
+    maxRedirects: number,
+    parentSignal: AbortSignal,
+    onHop?: (hop: ServerHeadWorkerHop) => void
+  ): Promise<ServerHeadWorkerResult> {
+    const checkedAt = new Date().toISOString();
+    const startedAt = Date.now();
+    const trimmedUrl = (rawUrl || '').trim();
+    const hops: ServerHeadWorkerHop[] = [];
+
+    if (!trimmedUrl) {
+      return {
+        id,
+        url: rawUrl,
+        finalUrl: '',
+        finalStatusCode: null,
+        finalStatusClass: 'error',
+        redirectCount: 0,
+        totalLatencyMs: 0,
+        hops,
+        hasLoop: false,
+        hasCrossDomainRedirect: false,
+        hasAffiliateTagPreserved: null,
+        note: '',
+        error: 'Destination URL is empty.',
+        checkedAt,
+      };
+    }
+
+    const initialSafe = await assertSafePublicUrl(trimmedUrl);
+    if ('error' in initialSafe) {
+      const blockedHop: ServerHeadWorkerHop = {
+        hopIndex: 0,
+        url: trimmedUrl,
+        method: 'HEAD',
+        statusCode: null,
+        statusClass: 'error',
+        latencyMs: Date.now() - startedAt,
+        location: '',
+        serverHeader: '',
+        contentType: '',
+        error: initialSafe.error,
+      };
+      hops.push(blockedHop);
+      onHop?.(blockedHop);
+      return {
+        id,
+        url: trimmedUrl,
+        finalUrl: '',
+        finalStatusCode: null,
+        finalStatusClass: 'error',
+        redirectCount: 0,
+        totalLatencyMs: Date.now() - startedAt,
+        hops,
+        hasLoop: false,
+        hasCrossDomainRedirect: false,
+        hasAffiliateTagPreserved: null,
+        note: '',
+        error: initialSafe.error,
+        checkedAt,
+      };
+    }
+
+    const initialUrl = initialSafe.url;
+    const initialRoot = extractRootDomain(initialUrl.hostname);
+    const initialHadTag = extractAffiliateTagSignal(initialUrl);
+    const isAmazonInitial = initialRoot.startsWith('amazon.');
+    const visited = new Set<string>([initialUrl.toString()]);
+
+    let currentUrl = initialUrl;
+    let redirectCount = 0;
+    let lastStatusCode: number | null = null;
+    let hasLoop = false;
+    let traceError = '';
+
+    for (let hopIndex = 0; hopIndex <= maxRedirects; hopIndex += 1) {
+      if (parentSignal.aborted) {
+        traceError = 'Worker cancelled.';
+        break;
+      }
+
+      const hopStart = Date.now();
+      const timeoutSignal = AbortSignal.timeout(HEAD_WORKER_TIMEOUT_MS);
+      const combinedSignal =
+        typeof AbortSignal.any === 'function'
+          ? AbortSignal.any([parentSignal, timeoutSignal])
+          : timeoutSignal;
+
+      try {
+        const resp = await fetch(currentUrl.toString(), {
+          method: 'HEAD',
+          redirect: 'manual',
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (compatible; SoftLifePicksHeadWorker/1.0; +https://softlifepicks.com)',
+            Accept: '*/*',
+          },
+          signal: combinedSignal,
+        });
+
+        const hopLatencyMs = Date.now() - hopStart;
+        const statusCode = resp.status;
+        const rawLocation = resp.headers.get('location') || '';
+        const serverHeader = (resp.headers.get('server') || '').slice(0, 60);
+        const contentType = (resp.headers.get('content-type') || '').split(';')[0].trim().slice(0, 60);
+        void resp.body?.cancel().catch(() => {});
+
+        let safeLocation = '';
+        if (rawLocation) {
+          try {
+            const resolved = new URL(rawLocation, currentUrl);
+            if (resolved.protocol === 'http:' || resolved.protocol === 'https:') {
+              safeLocation = resolved.toString();
+            }
+          } catch {
+            safeLocation = '';
+          }
+        }
+
+        const hop: ServerHeadWorkerHop = {
+          hopIndex,
+          url: currentUrl.toString(),
+          method: 'HEAD',
+          statusCode,
+          statusClass: classifyHttpStatus(statusCode),
+          latencyMs: hopLatencyMs,
+          location: safeLocation,
+          serverHeader,
+          contentType,
+          error: '',
+        };
+        hops.push(hop);
+        onHop?.(hop);
+        lastStatusCode = statusCode;
+
+        if (statusCode >= 300 && statusCode < 400 && safeLocation) {
+          if (redirectCount >= maxRedirects) {
+            traceError = `Exceeded maximum of ${maxRedirects} redirects.`;
+            break;
+          }
+
+          const nextSafe = await assertSafePublicUrl(safeLocation);
+          if ('error' in nextSafe) {
+            traceError = `Redirect blocked: ${nextSafe.error}`;
+            break;
+          }
+
+          const nextStr = nextSafe.url.toString();
+          if (visited.has(nextStr)) {
+            hasLoop = true;
+            traceError = 'Redirect loop detected.';
+            currentUrl = nextSafe.url;
+            break;
+          }
+
+          visited.add(nextStr);
+          currentUrl = nextSafe.url;
+          redirectCount += 1;
+          continue;
+        }
+
+        break;
+      } catch (err) {
+        const hopLatencyMs = Date.now() - hopStart;
+        const isTimeout = err instanceof Error && err.name === 'TimeoutError';
+        const isAborted = parentSignal.aborted;
+        const errMsg = isAborted
+          ? 'Worker cancelled.'
+          : isTimeout
+          ? `HEAD timed out after ${HEAD_WORKER_TIMEOUT_MS / 1000}s.`
+          : 'Connection failed during HEAD probe.';
+
+        const errHop: ServerHeadWorkerHop = {
+          hopIndex,
+          url: currentUrl.toString(),
+          method: 'HEAD',
+          statusCode: null,
+          statusClass: 'error',
+          latencyMs: hopLatencyMs,
+          location: '',
+          serverHeader: '',
+          contentType: '',
+          error: errMsg,
+        };
+        hops.push(errHop);
+        onHop?.(errHop);
+        traceError = errMsg;
+        lastStatusCode = null;
+        break;
+      }
+    }
+
+    const finalUrlStr = currentUrl.toString();
+    const finalRoot = extractRootDomain(currentUrl.hostname);
+    const hasCrossDomainRedirect =
+      redirectCount > 0 && finalRoot !== initialRoot && !KNOWN_REDIRECTOR_DOMAINS.has(initialRoot);
+
+    let hasAffiliateTagPreserved: boolean | null = null;
+    if (initialHadTag || isAmazonInitial || finalRoot.startsWith('amazon.')) {
+      const finalTag = extractAffiliateTagSignal(currentUrl);
+      hasAffiliateTagPreserved = Boolean(finalTag || (initialHadTag && redirectCount === 0));
+    }
+
+    const finalStatusClass = classifyHttpStatus(lastStatusCode);
+    const isKnownHeadRejector =
+      KNOWN_REDIRECTOR_DOMAINS.has(finalRoot) || finalRoot.startsWith('amazon.');
+
+    let note = '';
+    if (traceError) {
+      note = traceError;
+    } else if (finalStatusClass === '2xx') {
+      note =
+        redirectCount > 0
+          ? `Verified after ${redirectCount} ${redirectCount === 1 ? 'redirect hop' : 'redirect hops'}`
+          : 'Direct 2xx HEAD response';
+    } else if (finalStatusClass === '3xx') {
+      note = 'Stopped at redirect response (no Location target)';
+    } else if (
+      lastStatusCode !== null &&
+      [400, 403, 404, 405, 406, 429, 501, 503].includes(lastStatusCode) &&
+      isKnownHeadRejector
+    ) {
+      note = `Partner host often rejects HEAD (${lastStatusCode}) — confirm via GET`;
+    } else if (lastStatusCode === 405 || lastStatusCode === 501) {
+      note = 'Server disallows HEAD — verify with full GET check';
+    } else if (lastStatusCode === 403 || lastStatusCode === 429 || lastStatusCode === 503) {
+      note = `Bot check / rate limit (HTTP ${lastStatusCode})`;
+    } else if (lastStatusCode === 404 || lastStatusCode === 410) {
+      note = `Dead target returned HTTP ${lastStatusCode}`;
+    } else if (lastStatusCode !== null) {
+      note = `Final HEAD returned HTTP ${lastStatusCode}`;
+    }
+
+    return {
+      id,
+      url: trimmedUrl,
+      finalUrl: finalUrlStr,
+      finalStatusCode: lastStatusCode,
+      finalStatusClass,
+      redirectCount,
+      totalLatencyMs: Date.now() - startedAt,
+      hops,
+      hasLoop,
+      hasCrossDomainRedirect,
+      hasAffiliateTagPreserved,
+      note,
+      error: traceError,
+      checkedAt,
+    };
+  }
+
+  app.post('/api/affiliate/head-worker/stream', async (req: Request, res: Response) => {
+    const actor = await verifyAuthorizedEditorOrAdmin(req);
+    if (!actor) {
+      res.status(401).json({ error: 'Authorized editor or admin sign-in required.' });
+      return;
+    }
+
+    if (!checkHealthRateLimit(actor.uid)) {
+      res.status(429).json({
+        error: 'Too many verification runs in a short window. Please wait a minute.',
+      });
+      return;
+    }
+
+    const rawItems = Array.isArray(req.body?.items) ? req.body.items : [];
+    if (rawItems.length > AFFILIATE_HEALTH_MAX_URLS_PER_BATCH) {
+      res.status(400).json({
+        error: `Please stream at most ${AFFILIATE_HEALTH_MAX_URLS_PER_BATCH} links per worker run.`,
+      });
+      return;
+    }
+
+    const requestedMaxRedirects = Number(req.body?.maxRedirects);
+    const maxRedirects =
+      Number.isFinite(requestedMaxRedirects) && requestedMaxRedirects >= 1
+        ? Math.min(HEAD_WORKER_HARD_MAX_REDIRECTS, Math.floor(requestedMaxRedirects))
+        : HEAD_WORKER_DEFAULT_MAX_REDIRECTS;
+
+    const items = rawItems
+      .map((entry: unknown) => {
+        if (!entry || typeof entry !== 'object') return null;
+        const obj = entry as { id?: unknown; url?: unknown };
+        const id = typeof obj.id === 'string' ? obj.id.trim().slice(0, 160) : '';
+        const url = typeof obj.url === 'string' ? obj.url.trim().slice(0, 2048) : '';
+        if (!id) return null;
+        return { id, url };
+      })
+      .filter((x: { id: string; url: string } | null): x is { id: string; url: string } => Boolean(x));
+
+    res.status(200);
+    res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    const abortController = new AbortController();
+    let streamClosed = false;
+    const handleResClose = () => {
+      if (!res.writableEnded) {
+        streamClosed = true;
+        abortController.abort();
+      }
+    };
+    res.on('close', handleResClose);
+
+    const writeEvent = (payload: Record<string, unknown>) => {
+      if (streamClosed || res.writableEnded || res.destroyed) return;
+      try {
+        res.write(`${JSON.stringify(payload)}\n`);
+      } catch {
+        streamClosed = true;
+        abortController.abort();
+      }
+    };
+
+    const runStart = Date.now();
+    const concurrency = Math.min(HEAD_WORKER_CONCURRENCY, Math.max(1, items.length));
+    writeEvent({
+      type: 'start',
+      total: items.length,
+      workerConcurrency: concurrency,
+      startedAt: new Date(runStart).toISOString(),
+    });
+
+    const summary = {
+      ok2xx: 0,
+      redirect3xx: 0,
+      client4xx: 0,
+      server5xx: 0,
+      errors: 0,
+      totalHops: 0,
+    };
+
+    let cursor = 0;
+    let done = 0;
+
+    const worker = async () => {
+      while (cursor < items.length && !streamClosed) {
+        const idx = cursor;
+        cursor += 1;
+        const item = items[idx];
+
+        writeEvent({
+          type: 'checking',
+          id: item.id,
+          url: item.url,
+          index: idx,
+          total: items.length,
+        });
+
+        const result = await traceAffiliateUrlWithHeadWorker(
+          item.id,
+          item.url,
+          maxRedirects,
+          abortController.signal,
+          (hop) => {
+            writeEvent({ type: 'hop', id: item.id, hop });
+          }
+        );
+
+        if (streamClosed) break;
+
+        done += 1;
+        summary.totalHops += result.hops.length;
+        if (result.finalStatusClass === '2xx') summary.ok2xx += 1;
+        else if (result.finalStatusClass === '3xx') summary.redirect3xx += 1;
+        else if (result.finalStatusClass === '4xx') summary.client4xx += 1;
+        else if (result.finalStatusClass === '5xx') summary.server5xx += 1;
+        else summary.errors += 1;
+
+        writeEvent({
+          type: 'result',
+          result,
+          done,
+          total: items.length,
+        });
+      }
+    };
+
+    try {
+      await Promise.all(Array.from({ length: concurrency }, () => worker()));
+      writeEvent({
+        type: 'done',
+        total: items.length,
+        done,
+        elapsedMs: Date.now() - runStart,
+        summary,
+      });
+    } finally {
+      res.off('close', handleResClose);
+      if (!res.writableEnded && !res.destroyed) {
+        res.end();
+      }
+    }
+  });
+
   // Server-side Gemini client for AI SEO auto-fix suggestions
   let geminiClient: GoogleGenAI | null = null;
   function getGeminiClient(): GoogleGenAI | null {
@@ -3655,6 +4108,8 @@ async function startServer() {
           'Disallow: /admin/',
           'Disallow: /api/',
           'Disallow: /search',
+          'Disallow: /lp',
+          'Disallow: /lp/',
           'Disallow: /affiliate-disclosure',
           'Disallow: /affiliate-disclosure/',
           '',

@@ -54,6 +54,9 @@ const PrivacyPolicyPage = lazy(loadPrivacyPolicyPage);
 const TermsConditionsPage = lazy(loadTermsConditionsPage);
 const AdminLoginPage = lazy(loadAdminLoginPage);
 const AdminDashboardPage = lazy(loadAdminDashboardPage);
+const LandingPageView = lazy(() =>
+  import('./pages/LandingPageView').then((m) => ({ default: m.LandingPageView }))
+);
 
 function RouteLoadingFallback() {
   return (
@@ -297,6 +300,7 @@ export default function App() {
                       <Route path="/admin/login" element={<AdminLoginPage />} />
                       <Route path="/admin" element={<AdminDashboardPage />} />
                       <Route path="/admin/*" element={<AdminDashboardPage />} />
+                      <Route path="/lp/:slug" element={<LandingPageView />} />
                       <Route path="/:categorySlug/:subcategorySlug/:slug" element={<ReviewDetailPage />} />
                       <Route path="/:mainSlug" element={<DynamicCategoryRoute />} />
                       <Route path="/:mainSlug/:subslug" element={<DynamicCategoryRoute />} />

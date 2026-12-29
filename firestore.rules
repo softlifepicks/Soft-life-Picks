@@ -831,6 +831,143 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidHexColor(val) {
+      return val is string && val.size() == 7 && val.matches('^#[0-9a-fA-F]{6}$');
+    }
+
+    function isValidLandingPageTheme(theme) {
+      return theme is map
+        && theme.keys().hasAll([
+          'bgColor', 'surfaceColor', 'textColor', 'mutedTextColor',
+          'accentColor', 'accentTextColor', 'fontStyle', 'containerWidth', 'buttonStyle'
+        ])
+        && theme.keys().hasOnly([
+          'bgColor', 'surfaceColor', 'textColor', 'mutedTextColor',
+          'accentColor', 'accentTextColor', 'fontStyle', 'containerWidth', 'buttonStyle'
+        ])
+        && isValidHexColor(theme.bgColor)
+        && isValidHexColor(theme.surfaceColor)
+        && isValidHexColor(theme.textColor)
+        && isValidHexColor(theme.mutedTextColor)
+        && isValidHexColor(theme.accentColor)
+        && isValidHexColor(theme.accentTextColor)
+        && theme.fontStyle is string && theme.fontStyle in ['editorial', 'modern', 'minimal']
+        && theme.containerWidth is string && theme.containerWidth in ['narrow', 'standard', 'wide']
+        && theme.buttonStyle is string && theme.buttonStyle in ['pill', 'rounded', 'square'];
+    }
+
+    function isValidLandingPageAbTest(ab) {
+      return ab is map
+        && ab.keys().hasAll([
+          'enabled', 'status', 'splitPercentB', 'labelA', 'labelB',
+          'goalLabel', 'themeB', 'blocksB'
+        ])
+        && ab.keys().hasOnly([
+          'enabled', 'status', 'splitPercentB', 'labelA', 'labelB',
+          'goalLabel', 'themeB', 'blocksB', 'startedAt'
+        ])
+        && ab.enabled is bool
+        && ab.status is string && ab.status in ['running', 'paused', 'winner_a', 'winner_b']
+        && ab.splitPercentB is int && ab.splitPercentB >= 10 && ab.splitPercentB <= 90
+        && ab.labelA is string && ab.labelA.size() >= 1 && ab.labelA.size() <= 80
+        && ab.labelB is string && ab.labelB.size() >= 1 && ab.labelB.size() <= 80
+        && ab.goalLabel is string && ab.goalLabel.size() <= 80
+        && (!('startedAt' in ab) || (ab.startedAt is string && ab.startedAt.size() <= 64))
+        && isValidLandingPageTheme(ab.themeB)
+        && ab.blocksB is list && ab.blocksB.size() <= 20
+        && (
+          ab.blocksB.size() == 0
+          || (
+            ab.blocksB[0] is map
+            && ('id' in ab.blocksB[0]) && ab.blocksB[0].id is string && ab.blocksB[0].id.size() >= 1 && ab.blocksB[0].id.size() <= 80
+            && ('type' in ab.blocksB[0]) && ab.blocksB[0].type is string
+            && ab.blocksB[0].type in ['hero', 'text', 'image', 'product-grid', 'features', 'testimonial', 'faq', 'cta', 'divider']
+          )
+        );
+    }
+
+    function isValidLandingPage(data) {
+      return data.keys().hasAll([
+        'id', 'slug', 'title', 'campaignLabel', 'status', 'metaDescription',
+        'hideSiteChrome', 'showDisclosure', 'theme', 'blocks', 'updatedBy',
+        'createdAt', 'updatedAt'
+      ])
+        && data.keys().hasOnly([
+          'id', 'slug', 'title', 'campaignLabel', 'status', 'metaDescription',
+          'ogImage', 'hideSiteChrome', 'showDisclosure', 'disclosureText',
+          'theme', 'blocks', 'abTest', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidSlug(data.id)
+        && isValidSlug(data.slug)
+        && data.id == data.slug
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 180
+        && data.campaignLabel is string && data.campaignLabel.size() <= 80
+        && data.status is string && data.status in ['draft', 'published']
+        && data.metaDescription is string && data.metaDescription.size() <= 320
+        && (!('ogImage' in data) || isValidOptionalUrl(data.ogImage))
+        && data.hideSiteChrome is bool
+        && data.showDisclosure is bool
+        && (!('disclosureText' in data) || (data.disclosureText is string && data.disclosureText.size() <= 320))
+        && isValidLandingPageTheme(data.theme)
+        && data.blocks is list && data.blocks.size() <= 20
+        && (
+          data.blocks.size() == 0
+          || (
+            data.blocks[0] is map
+            && ('id' in data.blocks[0]) && data.blocks[0].id is string && data.blocks[0].id.size() >= 1 && data.blocks[0].id.size() <= 80
+            && ('type' in data.blocks[0]) && data.blocks[0].type is string
+            && data.blocks[0].type in ['hero', 'text', 'image', 'product-grid', 'features', 'testimonial', 'faq', 'cta', 'divider']
+          )
+        )
+        && (!('abTest' in data) || isValidLandingPageAbTest(data.abTest))
+        && isValidId(data.updatedBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLandingPageAbStat(data) {
+      return data.keys().hasAll([
+        'id', 'slug', 'viewsA', 'conversionsA', 'viewsB', 'conversionsB', 'updatedAt'
+      ])
+        && data.keys().hasOnly([
+          'id', 'slug', 'viewsA', 'conversionsA', 'viewsB', 'conversionsB', 'updatedAt'
+        ])
+        && isValidSlug(data.id)
+        && isValidSlug(data.slug)
+        && data.id == data.slug
+        && data.viewsA is int && data.viewsA >= 0 && data.viewsA <= 100000000
+        && data.conversionsA is int && data.conversionsA >= 0 && data.conversionsA <= 100000000
+        && data.viewsB is int && data.viewsB >= 0 && data.viewsB <= 100000000
+        && data.conversionsB is int && data.conversionsB >= 0 && data.conversionsB <= 100000000
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLandingHeatmapClick(data) {
+      return data.keys().hasAll([
+        'id', 'slug', 'variant', 'xPct', 'yPct',
+        'blockId', 'blockType', 'blockX', 'blockY',
+        'targetKind', 'device', 'createdAt'
+      ])
+        && data.keys().hasOnly([
+          'id', 'slug', 'variant', 'xPct', 'yPct',
+          'blockId', 'blockType', 'blockX', 'blockY',
+          'targetKind', 'targetLabel', 'device', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && isValidSlug(data.slug)
+        && data.variant is string && data.variant in ['A', 'B']
+        && data.xPct is number && data.xPct >= 0 && data.xPct <= 100
+        && data.yPct is number && data.yPct >= 0 && data.yPct <= 100
+        && data.blockId is string && data.blockId.size() <= 80 && data.blockId.matches('^[a-zA-Z0-9_-]*$')
+        && data.blockType is string && data.blockType in ['hero', 'text', 'image', 'product-grid', 'features', 'testimonial', 'faq', 'cta', 'divider', 'footer', 'other']
+        && data.blockX is number && data.blockX >= 0 && data.blockX <= 100
+        && data.blockY is number && data.blockY >= 0 && data.blockY <= 100
+        && data.targetKind is string && data.targetKind in ['cta', 'link', 'image', 'content']
+        && (!('targetLabel' in data) || (data.targetLabel is string && data.targetLabel.size() <= 80))
+        && data.device is string && data.device in ['desktop', 'mobile']
+        && data.createdAt is timestamp;
+    }
+
     // =========================================================================
     // Collection Rules
     // =========================================================================
@@ -1712,6 +1849,110 @@ service cloud.firestore {
           'recordedBy', 'updatedAt'
         ]);
       allow delete: if isValidId(tagId) && (isSuperAdmin() || isEditor());
+    }
+
+    match /landingPages/{slug} {
+      // Direct-link-only access: public visitors can only fetch a single published page by exact slug.
+      // Public listing/enumeration is strictly denied so landing pages stay hidden from the website.
+      allow get: if isValidSlug(slug)
+        && ((resource != null && existing().status == 'published') || isSuperAdmin() || isEditor());
+      allow list: if isSuperAdmin() || isEditor();
+      allow create: if isVerifiedUser()
+        && isValidSlug(slug)
+        && isValidLandingPage(incoming())
+        && incoming().id == slug
+        && incoming().slug == slug
+        && incoming().updatedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isSuperAdmin() || isEditor());
+      allow update: if isVerifiedUser()
+        && isValidSlug(slug)
+        && isValidLandingPage(incoming())
+        && incoming().id == existing().id
+        && incoming().slug == existing().slug
+        && incoming().updatedBy == request.auth.uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isSuperAdmin() || isEditor())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'campaignLabel', 'status', 'metaDescription', 'ogImage',
+          'hideSiteChrome', 'showDisclosure', 'disclosureText', 'theme', 'blocks',
+          'abTest', 'updatedBy', 'updatedAt'
+        ]);
+      allow delete: if isValidSlug(slug) && (isSuperAdmin() || isEditor());
+    }
+
+    match /landingPageAbStats/{slug} {
+      // Anonymous A/B metrics only (no PII). Public list/enumeration is strictly denied.
+      allow get: if isValidSlug(slug) && (
+        isSuperAdmin()
+        || isEditor()
+        || (
+          exists(/databases/$(database)/documents/landingPages/$(slug))
+          && get(/databases/$(database)/documents/landingPages/$(slug)).data.status == 'published'
+        )
+      );
+      allow list: if isSuperAdmin() || isEditor();
+      allow create: if isValidSlug(slug)
+        && isValidLandingPageAbStat(incoming())
+        && incoming().id == slug
+        && incoming().slug == slug
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/landingPages/$(slug))
+        && (
+          (
+            get(/databases/$(database)/documents/landingPages/$(slug)).data.status == 'published'
+            && (
+              (incoming().viewsA == 1 && incoming().conversionsA == 0 && incoming().viewsB == 0 && incoming().conversionsB == 0)
+              || (incoming().viewsA == 0 && incoming().conversionsA == 0 && incoming().viewsB == 1 && incoming().conversionsB == 0)
+            )
+          )
+          || (
+            (isSuperAdmin() || isEditor())
+            && incoming().viewsA == 0 && incoming().conversionsA == 0 && incoming().viewsB == 0 && incoming().conversionsB == 0
+          )
+        );
+      allow update: if isValidSlug(slug)
+        && isValidLandingPageAbStat(incoming())
+        && incoming().id == existing().id
+        && incoming().slug == existing().slug
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'viewsA', 'conversionsA', 'viewsB', 'conversionsB', 'updatedAt'
+        ])
+        && (
+          (
+            exists(/databases/$(database)/documents/landingPages/$(slug))
+            && get(/databases/$(database)/documents/landingPages/$(slug)).data.status == 'published'
+            && (
+              (incoming().viewsA == existing().viewsA + 1 && incoming().conversionsA == existing().conversionsA && incoming().viewsB == existing().viewsB && incoming().conversionsB == existing().conversionsB)
+              || (incoming().viewsB == existing().viewsB + 1 && incoming().viewsA == existing().viewsA && incoming().conversionsA == existing().conversionsA && incoming().conversionsB == existing().conversionsB)
+              || (incoming().conversionsA == existing().conversionsA + 1 && incoming().viewsA == existing().viewsA && incoming().viewsB == existing().viewsB && incoming().conversionsB == existing().conversionsB)
+              || (incoming().conversionsB == existing().conversionsB + 1 && incoming().viewsA == existing().viewsA && incoming().viewsB == existing().viewsB && incoming().conversionsA == existing().conversionsA)
+            )
+          )
+          || (
+            (isSuperAdmin() || isEditor())
+            && incoming().viewsA == 0 && incoming().conversionsA == 0 && incoming().viewsB == 0 && incoming().conversionsB == 0
+          )
+        );
+      allow delete: if isValidSlug(slug) && (isSuperAdmin() || isEditor());
+    }
+
+    match /landingPageHeatmapClicks/{clickId} {
+      // Anonymous click coordinates for A/B heatmaps. Public create only for published pages;
+      // zero public reads/enumeration; immutable once written; admin/editor read & cleanup.
+      allow get: if isValidId(clickId) && (isSuperAdmin() || isEditor());
+      allow list: if isSuperAdmin() || isEditor();
+      allow create: if isValidId(clickId)
+        && isValidLandingHeatmapClick(incoming())
+        && incoming().id == clickId
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/landingPages/$(incoming().slug))
+        && get(/databases/$(database)/documents/landingPages/$(incoming().slug)).data.status == 'published';
+      allow update: if false;
+      allow delete: if isValidId(clickId) && (isSuperAdmin() || isEditor());
     }
   }
 }

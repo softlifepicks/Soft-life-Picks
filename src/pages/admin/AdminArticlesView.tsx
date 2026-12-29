@@ -230,6 +230,7 @@ export function AdminArticlesView({
   const [showRevisions, setShowRevisions] = useState(false);
   const [revisions, setRevisions] = useState<ArticleRevision[]>([]);
   const [loadingRevisions, setLoadingRevisions] = useState(false);
+  const [showReadinessDetails, setShowReadinessDetails] = useState(false);
 
   const [templates, setTemplates] = useState<ArticleTemplate[]>(DEFAULT_ARTICLE_TEMPLATES);
   const [showTemplateModal, setShowTemplateModal] = useState(false);
@@ -242,6 +243,9 @@ export function AdminArticlesView({
   const [internalLinkQuery, setInternalLinkQuery] = useState('');
   const [internalLinkFilter, setInternalLinkFilter] = useState<'all' | 'reviews' | 'products' | 'blog'>('all');
   const editorHandleRef = useRef<RichTextEditorHandle | null>(null);
+  const performSaveRef = useRef<
+    ((overrideStatus?: ArticleStatus, opts?: { createAnother?: boolean }) => Promise<void>) | null
+  >(null);
 
   const mainCategories = useMemo(() => {
     const scoped = categories.filter((c) => {
@@ -322,6 +326,16 @@ export function AdminArticlesView({
       ),
     [articles, isReviewMode]
   );
+
+  const statusCounts = useMemo(() => {
+    const counts = { all: scopedArticles.length, published: 0, draft: 0, scheduled: 0, unpublished: 0 };
+    scopedArticles.forEach((a) => {
+      if (a.status in counts) {
+        counts[a.status] += 1;
+      }
+    });
+    return counts;
+  }, [scopedArticles]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -599,7 +613,10 @@ export function AdminArticlesView({
     }
   };
 
-  const performSave = async (overrideStatus?: ArticleStatus) => {
+  const performSave = async (
+    overrideStatus?: ArticleStatus,
+    opts?: { createAnother?: boolean }
+  ) => {
     if (!editing) return;
     setError(null);
     setSavedNotice(null);
@@ -670,18 +687,25 @@ export function AdminArticlesView({
       } catch {
         // Ignore storage error
       }
-      setEditing(cleanPayload);
-      setIsNew(false);
-      setIsDirty(false);
-      setRecoveryDraft(null);
-      setAutosaveStatus(null);
-      setSavedNotice(
-        nextStatus === 'published'
-          ? 'Article published and revision saved.'
-          : nextStatus === 'draft'
-          ? 'Draft saved successfully.'
-          : `Post saved (${nextStatus}).`
-      );
+      if (opts?.createAnother) {
+        startCreate();
+        setSavedNotice(
+          `Saved "${cleanPayload.title}". Ready to write your next ${isReviewMode ? 'review' : 'article'}.`
+        );
+      } else {
+        setEditing(cleanPayload);
+        setIsNew(false);
+        setIsDirty(false);
+        setRecoveryDraft(null);
+        setAutosaveStatus(null);
+        setSavedNotice(
+          nextStatus === 'published'
+            ? 'Article published and revision saved.'
+            : nextStatus === 'draft'
+            ? 'Draft saved successfully.'
+            : `Post saved (${nextStatus}).`
+        );
+      }
       try {
         await onRefresh();
       } catch (refreshErr) {
@@ -695,6 +719,26 @@ export function AdminArticlesView({
       setSaving(false);
     }
   };
+
+  performSaveRef.current = performSave;
+
+  useEffect(() => {
+    if (!editing) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey)) return;
+      if (saving || pendingDelete || confirmLeaveDirty || confirmBulkDelete) return;
+      const key = e.key.toLowerCase();
+      if (key === 's' && !e.shiftKey) {
+        e.preventDefault();
+        void performSaveRef.current?.(editing.status === 'published' ? 'published' : 'draft');
+      } else if (key === 'p' && e.shiftKey) {
+        e.preventDefault();
+        void performSaveRef.current?.('published');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [editing, saving, pendingDelete, confirmLeaveDirty, confirmBulkDelete]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1089,6 +1133,23 @@ export function AdminArticlesView({
         ? [...articleCandidates.slice(0, 4), ...productCandidates.slice(0, 3)]
         : internalLinkResults;
 
+    const plainBodyWords = stripHtmlText(editing.content || '')
+      .split(/\s+/)
+      .filter(Boolean).length;
+    const metaDescLen = (editing.metaDescription || '').trim().length;
+    const readinessChecks = [
+      { label: 'Title added', ok: editing.title.trim().length >= 5 },
+      { label: 'URL slug set', ok: (editing.slug || slugify(editing.title)).trim().length > 0 },
+      { label: 'Featured image', ok: (editing.featuredImage || '').trim().length > 0 },
+      { label: 'Image alt text', ok: (editing.featuredImageAlt || '').trim().length > 0 },
+      {
+        label: `Meta description (${metaDescLen}/160)`,
+        ok: metaDescLen >= 110 && metaDescLen <= 165,
+      },
+      { label: `Body copy (${plainBodyWords} words)`, ok: plainBodyWords >= 250 },
+    ];
+    const readinessPassed = readinessChecks.filter((c) => c.ok).length;
+
     return (
       <form
         onSubmit={handleSave}
@@ -1115,6 +1176,26 @@ export function AdminArticlesView({
             </button>
 
             <ReadingTimeBadge article={editing} size="xs" showWordCount />
+
+            <button
+              type="button"
+              onClick={() => setShowReadinessDetails((v) => !v)}
+              aria-expanded={showReadinessDetails}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-medium transition-colors cursor-pointer ${
+                readinessPassed === readinessChecks.length
+                  ? 'bg-[#F4F8F4] border-[#D4E4D4] text-[#2D5F36]'
+                  : 'bg-[#FFFBF2] border-[#EAD7B1] text-[#6B4F1D]'
+              }`}
+            >
+              {readinessPassed === readinessChecks.length ? (
+                <CheckCircle2 className="w-3 h-3" />
+              ) : (
+                <AlertTriangle className="w-3 h-3" />
+              )}
+              <span className="tabular-nums">
+                {readinessPassed}/{readinessChecks.length} Ready
+              </span>
+            </button>
 
             {autosaveStatus && (
               <span className="text-[11px] text-[#8C715B] inline-flex items-center gap-1.5">
@@ -1184,6 +1265,7 @@ export function AdminArticlesView({
               type="button"
               disabled={saving}
               onClick={() => performSave('draft')}
+              title="Save draft (Ctrl/Cmd + S)"
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white border border-[#DFD5CA] hover:bg-[#FAF6F2] text-xs font-medium text-[#34312F] disabled:opacity-60 cursor-pointer"
             >
               <Save className="w-3.5 h-3.5" />
@@ -1193,7 +1275,23 @@ export function AdminArticlesView({
             <button
               type="button"
               disabled={saving}
+              onClick={() =>
+                performSave(editing.status === 'published' ? 'published' : 'draft', {
+                  createAnother: true,
+                })
+              }
+              title="Save current post and open a blank draft"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white border border-[#DFD5CA] hover:border-[#A56572] text-xs font-medium text-[#34312F] disabled:opacity-60 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5 text-[#A56572]" />
+              <span>Save &amp; New</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={saving}
               onClick={() => performSave('published')}
+              title="Publish post (Ctrl/Cmd + Shift + P)"
               className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-[#A56572] hover:bg-[#925562] text-xs font-medium text-white disabled:opacity-60 cursor-pointer"
             >
               <Globe className="w-3.5 h-3.5" />
@@ -1211,6 +1309,34 @@ export function AdminArticlesView({
             )}
           </div>
         </div>
+
+        {/* Expandable Pre-Publish Readiness Checklist */}
+        {showReadinessDetails && (
+          <div className="bg-white border border-[#EAE1D8] rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              {readinessChecks.map((check) => (
+                <span
+                  key={check.label}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border ${
+                    check.ok
+                      ? 'bg-[#F4F8F4] border-[#D4E4D4] text-[#2D5F36]'
+                      : 'bg-[#FAF7F4] border-[#DFD5CA] text-[#6B645E]'
+                  }`}
+                >
+                  {check.ok ? (
+                    <CheckCircle2 className="w-3 h-3" />
+                  ) : (
+                    <Circle className="w-3 h-3 text-[#B6ACA2]" />
+                  )}
+                  <span>{check.label}</span>
+                </span>
+              ))}
+            </div>
+            <span className="text-[11px] text-[#8C715B] whitespace-nowrap shrink-0">
+              Shortcuts: Ctrl/Cmd+S save · Ctrl/Cmd+Shift+P publish
+            </span>
+          </div>
+        )}
 
         {/* Recovery Banner from Local Autosave */}
         {recoveryDraft && (
@@ -2764,6 +2890,42 @@ export function AdminArticlesView({
           {savedNotice}
         </div>
       )}
+
+      {/* Quick Status Tabs */}
+      <div className="flex flex-wrap items-center gap-2">
+        {(
+          [
+            { id: 'all', label: 'All', count: statusCounts.all },
+            { id: 'published', label: 'Published', count: statusCounts.published },
+            { id: 'draft', label: 'Drafts', count: statusCounts.draft },
+            { id: 'scheduled', label: 'Scheduled', count: statusCounts.scheduled },
+            { id: 'unpublished', label: 'Unpublished', count: statusCounts.unpublished },
+          ] as const
+        ).map((tab) => {
+          const active = statusFilter === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setStatusFilter(tab.id)}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border text-xs font-medium transition-colors cursor-pointer ${
+                active
+                  ? 'bg-[#34312F] text-white border-[#34312F]'
+                  : 'bg-white text-[#5E5751] border-[#EAE1D8] hover:border-[#C9A98F]'
+              }`}
+            >
+              <span>{tab.label}</span>
+              <span
+                className={`text-[10px] tabular-nums ${
+                  active ? 'text-white/80' : 'text-[#8C715B]'
+                }`}
+              >
+                {tab.count}
+              </span>
+            </button>
+          );
+        })}
+      </div>
 
       {/* Filters */}
       <div className="bg-white border border-[#EAE1D8] rounded-2xl p-4 flex flex-col sm:flex-row gap-3">

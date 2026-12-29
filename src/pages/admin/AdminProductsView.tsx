@@ -583,6 +583,60 @@ export function AdminProductsView({
                     ))}
                   </select>
                 )}
+
+                <div className="space-y-1 pt-0.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="product-image-alt"
+                      className="text-xs font-medium text-[#34312F]"
+                    >
+                      SEO image alt text
+                    </label>
+                    <div className="flex items-center gap-2">
+                      {(editing.brand.trim() || editing.name.trim()) && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditing((prev) => {
+                              if (!prev) return prev;
+                              const suggested = [prev.brand.trim(), prev.name.trim()]
+                                .filter(Boolean)
+                                .join(' ');
+                              return { ...prev, imageAlt: suggested.slice(0, 300) };
+                            })
+                          }
+                          className="text-[11px] font-medium text-[#A56572] hover:underline cursor-pointer"
+                        >
+                          Auto-fill
+                        </button>
+                      )}
+                      <span
+                        className={`text-[11px] tabular-nums ${
+                          (editing.imageAlt || '').length > 125
+                            ? 'text-[#8C5B1A]'
+                            : (editing.imageAlt || '').trim().length >= 15
+                            ? 'text-[#2D5F36]'
+                            : 'text-[#8A8078]'
+                        }`}
+                      >
+                        {(editing.imageAlt || '').length}/125
+                      </span>
+                    </div>
+                  </div>
+                  <input
+                    id="product-image-alt"
+                    type="text"
+                    maxLength={300}
+                    value={editing.imageAlt || ''}
+                    onChange={(e) =>
+                      setEditing((prev) =>
+                        prev ? { ...prev, imageAlt: e.target.value } : prev
+                      )
+                    }
+                    placeholder="Describe the product photo for SEO & accessibility"
+                    className="w-full px-3.5 py-2 bg-white border border-[#DFD5CA] rounded-full text-xs text-[#34312F] focus:outline-none focus:border-[#A56572]"
+                  />
+                </div>
               </div>
 
               {/* Right Column: Name, Brand, Price note, Rating, Category */}

@@ -20,6 +20,7 @@ import {
   MessageCircle,
   MessageSquare,
   Package,
+  Rocket,
   Search,
   SearchCheck,
   Shield,
@@ -43,6 +44,7 @@ export type AdminSection =
   | 'categories'
   | 'media'
   | 'homepage'
+  | 'landing-pages'
   | 'seo'
   | 'affiliate'
   | 'ads'
@@ -70,6 +72,7 @@ export const ADMIN_NAV_ITEMS: AdminNavItem[] = [
   { id: 'categories', label: 'Categories', icon: FolderTree, roles: ['super_admin', 'editor'] },
   { id: 'media', label: 'Media Library', icon: ImageIcon, roles: ['super_admin', 'editor', 'author'] },
   { id: 'homepage', label: 'Homepage Editor', icon: LayoutTemplate, roles: ['super_admin'] },
+  { id: 'landing-pages', label: 'Landing Pages', icon: Rocket, roles: ['super_admin', 'editor'] },
   { id: 'seo', label: 'SEO Settings', icon: SearchCheck, roles: ['super_admin', 'editor'] },
   { id: 'affiliate', label: 'Affiliate Links', icon: Link2, roles: ['super_admin', 'editor'] },
   { id: 'ads', label: 'Advertising', icon: Megaphone, roles: ['super_admin', 'editor'] },

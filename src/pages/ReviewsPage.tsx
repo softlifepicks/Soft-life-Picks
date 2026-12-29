@@ -22,6 +22,7 @@ import { buildPublicAuthorsDirectory } from '../lib/authors';
 import { NewsletterSection } from '../components/NewsletterSection';
 import { ScrollReveal } from '../components/ScrollReveal';
 import { AdSlot } from '../components/ads/AdSlot';
+import { SoftLifeQuizFinder } from '../components/SoftLifeQuizFinder';
 import {
   ActiveProductFilterChips,
   ProductFilterBar,
@@ -544,6 +545,7 @@ export function ReviewsPage() {
       </section>
 
       <section id="reviews-results" className="max-w-6xl mx-auto px-5 sm:px-8 py-14">
+        <SoftLifeQuizFinder variant="compact" />
         <div className="mb-8 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3">
             <p className="text-xs uppercase tracking-wider text-[#7B736C] font-medium tabular-nums">

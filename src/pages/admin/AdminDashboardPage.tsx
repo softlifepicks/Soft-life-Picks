@@ -57,6 +57,9 @@ const AdminMediaView = lazy(() =>
 const AdminHomepageView = lazy(() =>
   import('./AdminHomepageView').then((m) => ({ default: m.AdminHomepageView }))
 );
+const AdminLandingPagesView = lazy(() =>
+  import('./AdminLandingPagesView').then((m) => ({ default: m.AdminLandingPagesView }))
+);
 const AdminSeoView = lazy(() =>
   import('./AdminSeoView').then((m) => ({ default: m.AdminSeoView }))
 );
@@ -156,6 +159,9 @@ export function AdminDashboardPage() {
   const [initialStatusFilter, setInitialStatusFilter] = useState<ArticleStatus | undefined>(undefined);
   const [initialCommentFilter, setInitialCommentFilter] = useState<CommentQueueFilter | undefined>(undefined);
   const [initialMessageFilter, setInitialMessageFilter] = useState<'unread' | undefined>(undefined);
+  const [affiliateInitialView, setAffiliateInitialView] = useState<
+    'breakdown' | 'calculator' | 'health' | 'headscan' | 'links' | undefined
+  >(undefined);
   const [quickSearchOpen, setQuickSearchOpen] = useState(false);
 
   const [adminArticles, setAdminArticles] = useState<Article[]>([]);
@@ -393,6 +399,7 @@ export function AdminDashboardPage() {
             articles={adminArticles}
             products={products}
             categories={categories}
+            affiliateLinks={affiliateLinks}
             subscribers={subscribers}
             activityLogs={activityLogs}
             unreadMessagesCount={unreadMessagesCount}
@@ -405,6 +412,10 @@ export function AdminDashboardPage() {
             onNavigate={handleDashboardNavigate}
             onCreate={handleDirectCreate}
             onEditArticle={handleEditArticle}
+            onOpenAffiliateHealth={() => {
+              setAffiliateInitialView('health');
+              setSection('affiliate');
+            }}
             onRefresh={handleRefreshAll}
           />
         )}
@@ -515,6 +526,15 @@ export function AdminDashboardPage() {
           />
         )}
 
+        {section === 'landing-pages' && (role === 'super_admin' || role === 'editor') && (
+          <AdminLandingPagesView
+            mediaItems={mediaItems}
+            products={products}
+            affiliateLinks={affiliateLinks}
+            onRefreshGlobal={handleRefreshAll}
+          />
+        )}
+
         {section === 'seo' && (role === 'super_admin' || role === 'editor') && (
           <AdminSeoView
             globalSettings={globalSettings}
@@ -530,6 +550,10 @@ export function AdminDashboardPage() {
                 setSection('reviews');
               }
             }}
+            onNavigateAffiliateHealth={() => {
+              setAffiliateInitialView('health');
+              setSection('affiliate');
+            }}
             onRefresh={handleRefreshAll}
           />
         )}
@@ -540,6 +564,8 @@ export function AdminDashboardPage() {
             products={products}
             articles={adminArticles}
             articleStats={articleStats}
+            initialViewMode={affiliateInitialView}
+            onClearInitialViewMode={() => setAffiliateInitialView(undefined)}
             onRefresh={handleRefreshAll}
             onNavigateAds={() => setSection('ads')}
           />

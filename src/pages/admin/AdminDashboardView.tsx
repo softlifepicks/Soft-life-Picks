@@ -10,6 +10,7 @@ import {
   ExternalLink,
   FileText,
   FolderTree,
+  Link2,
   MessageCircle,
   MessageSquare,
   Plus,
@@ -22,8 +23,10 @@ import {
   deleteActivityLogsBatch,
   initializeStarterCatalogInFirestore,
 } from '../../lib/cmsService';
+import { loadLinkHealthStore } from '../../lib/affiliateHealth';
 import type {
   ActivityLog,
+  AffiliateLink,
   Article,
   ArticleStatus,
   Category,
@@ -36,11 +39,14 @@ import type { AdminSection } from './AdminShell';
 import { ConfirmDialog } from '../../components/admin/ConfirmDialog';
 import { ReadingTimeBadge } from '../../components/ReadingTimeBadge';
 import { DashboardOverviewCharts } from '../../components/admin/DashboardOverviewCharts';
+import { AffiliateAuditDashboardWidget } from '../../components/admin/AffiliateAuditDashboardWidget';
+import { SeoMetaHealthDashboardWidget } from '../../components/admin/SeoMetaHealthDashboardWidget';
 
 interface AdminDashboardViewProps {
   articles: Article[];
   products: Product[];
   categories: Category[];
+  affiliateLinks?: AffiliateLink[];
   subscribers: Subscriber[];
   activityLogs: ActivityLog[];
   unreadMessagesCount: number;
@@ -56,6 +62,7 @@ interface AdminDashboardViewProps {
   ) => void;
   onCreate: (section: 'reviews' | 'blog' | 'products' | 'categories' | 'blog-categories') => void;
   onEditArticle?: (articleId: string) => void;
+  onOpenAffiliateHealth?: () => void;
   onRefresh: () => Promise<void>;
 }
 
@@ -126,6 +133,7 @@ export function AdminDashboardView({
   articles,
   products,
   categories,
+  affiliateLinks = [],
   subscribers,
   activityLogs,
   unreadMessagesCount,
@@ -138,6 +146,7 @@ export function AdminDashboardView({
   onNavigate,
   onCreate,
   onEditArticle,
+  onOpenAffiliateHealth,
   onRefresh,
 }: AdminDashboardViewProps) {
   const [seeding, setSeeding] = useState(false);
@@ -146,6 +155,16 @@ export function AdminDashboardView({
   const [clearingLogs, setClearingLogs] = useState(false);
   const [confirmClearLogs, setConfirmClearLogs] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [affiliateAlertSummary, setAffiliateAlertSummary] = useState(() => {
+    const store = loadLinkHealthStore();
+    let broken = 0;
+    let warning = 0;
+    Object.values(store.resultsById).forEach((res) => {
+      if (res?.status === 'broken') broken += 1;
+      else if (res?.status === 'warning') warning += 1;
+    });
+    return { broken, warning };
+  });
 
   const reviewArticles = useMemo(() => articles.filter(isProductReviewArticle), [articles]);
   const blogArticles = useMemo(() => articles.filter((a) => !isProductReviewArticle(a)), [articles]);
@@ -170,12 +189,27 @@ export function AdminDashboardView({
   const attentionItems = useMemo(() => {
     const items: Array<{
       id: string;
-      icon: 'message' | 'comment' | 'schedule' | 'seo' | 'draft';
+      icon: 'message' | 'comment' | 'schedule' | 'seo' | 'draft' | 'affiliate';
       title: string;
       detail: string;
       actionLabel: string;
       onClick: () => void;
     }> = [];
+
+    if ((role === 'super_admin' || role === 'editor') && affiliateAlertSummary.broken > 0) {
+      items.push({
+        id: 'broken-affiliate',
+        icon: 'affiliate',
+        title: `${affiliateAlertSummary.broken} broken affiliate ${affiliateAlertSummary.broken === 1 ? 'link' : 'links'} detected`,
+        detail: 'Broken outbound URLs lose reader trust and affiliate commissions.',
+        actionLabel: 'Inspect Audit',
+        onClick: () =>
+          document.getElementById('affiliate-audit-widget')?.scrollIntoView({
+            behavior: 'smooth',
+            block: 'start',
+          }),
+      });
+    }
 
     if (role === 'super_admin' && unreadMessagesCount > 0) {
       items.push({
@@ -248,6 +282,7 @@ export function AdminDashboardView({
     return items;
   }, [
     role,
+    affiliateAlertSummary.broken,
     unreadMessagesCount,
     pendingCommentsCount,
     openQuestionsCount,
@@ -402,6 +437,8 @@ export function AdminDashboardView({
         return <CalendarClock className="w-4 h-4 text-[#8C715B]" />;
       case 'seo':
         return <SearchCheck className="w-4 h-4 text-[#8C715B]" />;
+      case 'affiliate':
+        return <Link2 className="w-4 h-4 text-[#9E3535]" />;
       default:
         return <FileText className="w-4 h-4 text-[#8C715B]" />;
     }
@@ -579,6 +616,34 @@ export function AdminDashboardView({
           </div>
         )}
       </section>
+
+      {/* Dedicated Affiliate Link Health & Commission Audit Widget */}
+      {(role === 'super_admin' || role === 'editor') && (
+        <AffiliateAuditDashboardWidget
+          articles={articles}
+          products={products}
+          categories={categories}
+          affiliateLinks={affiliateLinks}
+          onEditArticle={onEditArticle}
+          onOpenFullHealth={onOpenAffiliateHealth}
+          onRefresh={onRefresh}
+          onHealthStoreUpdated={({ broken, warning }) =>
+            setAffiliateAlertSummary((prev) =>
+              prev.broken === broken && prev.warning === warning ? prev : { broken, warning }
+            )
+          }
+        />
+      )}
+
+      {/* Dedicated On-Page SEO Meta Tag Health Checker Widget */}
+      {(role === 'super_admin' || role === 'editor') && (
+        <SeoMetaHealthDashboardWidget
+          articles={articles}
+          onEditArticle={onEditArticle}
+          onOpenSeoCenter={() => onNavigate('seo')}
+          onRefresh={onRefresh}
+        />
+      )}
 
       {/* Visual Overview Charts */}
       <DashboardOverviewCharts

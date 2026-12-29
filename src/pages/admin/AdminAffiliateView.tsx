@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   BarChart3,
+  Calculator,
   ExternalLink,
   Link2,
   Plus,
@@ -34,6 +35,7 @@ import {
   fetchAffiliateClicks,
   makeId,
   saveAffiliateLink,
+  saveArticle,
   saveProduct,
   syncProductAffiliateLink,
 } from '../../lib/cmsService';
@@ -46,6 +48,7 @@ import {
   type AffiliateHealthRowItem,
 } from '../../components/admin/AffiliateHealthPanel';
 import { MonetizationBreakdownPanel } from '../../components/admin/MonetizationBreakdownPanel';
+import { AffiliateEarningsCalculator } from '../../components/admin/AffiliateEarningsCalculator';
 import { QuickHeadScanPanel } from '../../components/admin/QuickHeadScanPanel';
 import { WeeklyCronCard } from '../../components/admin/WeeklyCronCard';
 
@@ -54,6 +57,8 @@ interface AdminAffiliateViewProps {
   products: Product[];
   articles?: Article[];
   articleStats?: ArticleStat[];
+  initialViewMode?: 'breakdown' | 'calculator' | 'health' | 'headscan' | 'links';
+  onClearInitialViewMode?: () => void;
   onRefresh: () => Promise<void>;
   onNavigateAds?: () => void;
 }
@@ -77,10 +82,20 @@ export function AdminAffiliateView({
   products,
   articles = [],
   articleStats = [],
+  initialViewMode,
+  onClearInitialViewMode,
   onRefresh,
   onNavigateAds,
 }: AdminAffiliateViewProps) {
-  const [viewMode, setViewMode] = useState<'breakdown' | 'health' | 'headscan' | 'links'>('breakdown');
+  const [viewMode, setViewMode] = useState<
+    'breakdown' | 'calculator' | 'health' | 'headscan' | 'links'
+  >(initialViewMode ?? 'breakdown');
+
+  useEffect(() => {
+    if (!initialViewMode) return;
+    setViewMode(initialViewMode);
+    onClearInitialViewMode?.();
+  }, [initialViewMode, onClearInitialViewMode]);
   const [search, setSearch] = useState('');
   const [sourceFilter, setSourceFilter] = useState<'all' | 'tracked' | 'products'>('all');
   const [clicks, setClicks] = useState<AffiliateClick[]>([]);
@@ -303,8 +318,29 @@ export function AdminAffiliateView({
       active: true,
       product,
     }));
-    return [...tracked, ...fromProducts];
-  }, [links, unsyncedProducts, productById]);
+    const seenUrls = new Set<string>([
+      ...tracked.map((t) => normalizeCompareUrl(t.destinationUrl)),
+      ...fromProducts.map((p) => normalizeCompareUrl(p.destinationUrl)),
+    ].filter(Boolean));
+    const fromArticles: AffiliateHealthRowItem[] = [];
+    articles.forEach((article) => {
+      const dest = (article.amazonUrl || '').trim();
+      if (!dest) return;
+      const norm = normalizeCompareUrl(dest);
+      if (seenUrls.has(norm)) return;
+      seenUrls.add(norm);
+      fromArticles.push({
+        key: `art:${article.id}`,
+        source: 'article',
+        label: article.title,
+        network: resolveAffiliateNetwork(dest),
+        destinationUrl: dest,
+        active: article.status === 'published',
+        article,
+      });
+    });
+    return [...tracked, ...fromProducts, ...fromArticles];
+  }, [links, unsyncedProducts, productById, articles]);
 
   const healthCounts = useMemo(() => {
     let broken = 0;
@@ -475,6 +511,8 @@ export function AdminAffiliateView({
               await saveAffiliateLink({ ...item.link, destinationUrl: nextUrl }, false);
             } else if (item.source === 'product' && item.product) {
               await saveProduct({ ...item.product, amazonUrl: nextUrl }, false);
+            } else if (item.source === 'article' && item.article) {
+              await saveArticle({ ...item.article, amazonUrl: nextUrl }, false);
             } else {
               continue;
             }
@@ -773,6 +811,18 @@ export function AdminAffiliateView({
         </button>
         <button
           type="button"
+          onClick={() => setViewMode('calculator')}
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
+            viewMode === 'calculator'
+              ? 'bg-[#34312F] text-white border-[#34312F]'
+              : 'bg-white text-[#5E5751] border-[#DFD5CA] hover:border-[#A56572]'
+          }`}
+        >
+          <Calculator className="w-3.5 h-3.5" />
+          <span>Earnings Calculator</span>
+        </button>
+        <button
+          type="button"
           onClick={() => setViewMode('health')}
           className={`inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
             viewMode === 'health'
@@ -830,18 +880,35 @@ export function AdminAffiliateView({
       )}
 
       {viewMode === 'breakdown' && (
-        <MonetizationBreakdownPanel
+        <div className="space-y-6">
+          <MonetizationBreakdownPanel
+            links={links}
+            products={products}
+            articles={articles}
+            articleStats={articleStats}
+            clicks={clicks}
+            adCampaigns={adCampaigns}
+            adStats={adStats}
+            adPlacementStats={adPlacementStats}
+            adDataUnavailable={adDataUnavailable}
+            loading={clicksLoading}
+            onNavigateAds={onNavigateAds}
+          />
+          <AffiliateEarningsCalculator
+            links={links}
+            products={products}
+            articleStats={articleStats}
+            clicks={clicks}
+          />
+        </div>
+      )}
+
+      {viewMode === 'calculator' && (
+        <AffiliateEarningsCalculator
           links={links}
           products={products}
-          articles={articles}
           articleStats={articleStats}
           clicks={clicks}
-          adCampaigns={adCampaigns}
-          adStats={adStats}
-          adPlacementStats={adPlacementStats}
-          adDataUnavailable={adDataUnavailable}
-          loading={clicksLoading}
-          onNavigateAds={onNavigateAds}
         />
       )}
 

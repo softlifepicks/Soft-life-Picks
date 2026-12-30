@@ -27,7 +27,8 @@ export function LandingPageView() {
   const [page, setPage] = useState<LandingPage | null>(null);
   const [loading, setLoading] = useState(true);
   const [assignedVariant, setAssignedVariant] = useState<LandingVariantKey>('A');
-  const [shouldTrackAb, setShouldTrackAb] = useState(false);
+  const [shouldTrackStats, setShouldTrackStats] = useState(false);
+  const [shouldTrackHeatmap, setShouldTrackHeatmap] = useState(false);
 
   const isStaff = role === 'super_admin' || role === 'editor';
   const variantParam = searchParams.get('variant');
@@ -47,14 +48,11 @@ export function LandingPageView() {
             isStaff ? variantParam : null
           );
           setAssignedVariant(resolved.variant);
-          setShouldTrackAb(
-            resolved.shouldTrack && result.status === 'published' && !isStaff
-          );
-          // Even for admins testing live routing without ?variant=, let them see which variant rendered.
-          if (resolved.shouldTrack && result.status === 'published' && !variantParam) {
-            if (!isStaff) {
-              void recordLandingPageAbView(result.slug, resolved.variant);
-            }
+          const canTrackLive = result.status === 'published' && !isStaff && !variantParam;
+          setShouldTrackStats(canTrackLive);
+          setShouldTrackHeatmap(canTrackLive && resolved.shouldTrack);
+          if (canTrackLive) {
+            void recordLandingPageAbView(result.slug, resolved.variant);
           }
         }
         setLoading(false);
@@ -75,14 +73,14 @@ export function LandingPageView() {
   }, [page, assignedVariant]);
 
   const handleConversionClick = useCallback(() => {
-    if (!page || !shouldTrackAb) return;
+    if (!page || !shouldTrackStats) return;
     void recordLandingPageAbConversion(page.slug, assignedVariant);
-  }, [page, shouldTrackAb, assignedVariant]);
+  }, [page, shouldTrackStats, assignedVariant]);
 
   const handleHeatmapClickCapture = useCallback(
     (e: ReactMouseEvent<HTMLDivElement>) => {
       if (!page || page.status !== 'published' || isStaff || variantParam) return;
-      if (!shouldTrackAb) return;
+      if (!shouldTrackHeatmap) return;
       const wrapper = trackWrapperRef.current;
       const target = e.target as HTMLElement | null;
       if (!wrapper || !target) return;
@@ -143,7 +141,7 @@ export function LandingPageView() {
         device,
       });
     },
-    [page, isStaff, variantParam, shouldTrackAb, assignedVariant]
+    [page, isStaff, variantParam, shouldTrackHeatmap, assignedVariant]
   );
 
   // Ensure every direct-link landing page is strictly excluded from search engine indexing

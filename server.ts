@@ -1115,6 +1115,111 @@ async function fetchPublicFirestoreDoc(collectionName: string, docId: string): P
   }
 }
 
+async function fetchEnabledPublicSiteTags(): Promise<FirestoreDocument[]> {
+  if (!firebaseConfig.projectId || !firebaseConfig.firestoreDatabaseId) return [];
+  try {
+    const keyParam = firebaseConfig.apiKey ? `?key=${encodeURIComponent(firebaseConfig.apiKey)}` : '';
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseConfig.projectId)}/databases/${encodeURIComponent(firebaseConfig.firestoreDatabaseId)}/documents:runQuery${keyParam}`;
+    const structuredQuery = {
+      from: [{ collectionId: 'siteTags' }],
+      where: {
+        fieldFilter: {
+          field: { fieldPath: 'enabled' },
+          op: 'EQUAL',
+          value: { booleanValue: true },
+        },
+      },
+      limit: 25,
+    };
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ structuredQuery }),
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!resp.ok) return [];
+    const rows = (await resp.json()) as Array<{ document?: FirestoreDocument }>;
+    if (!Array.isArray(rows)) return [];
+    return rows.map((r) => r.document).filter((d): d is FirestoreDocument => Boolean(d));
+  } catch {
+    return [];
+  }
+}
+
+function buildSafeSsrSiteTagsHtml(docs: FirestoreDocument[]): string {
+  const parts: string[] = [];
+  const ga4OrAdsIds: string[] = [];
+  let gtagBootstrapped = false;
+
+  for (const docItem of docs) {
+    const f = docItem.fields;
+    if (!f || f.enabled?.booleanValue !== true) continue;
+    const type = (f.type?.stringValue || '').trim();
+    const rawVal = (f.value?.stringValue || '').trim();
+    const metaName = (f.metaName?.stringValue || '').trim();
+    if (!rawVal || rawVal.length > 200) continue;
+
+    if (type === 'ga4' && /^G-[A-Z0-9]{4,20}$/.test(rawVal.toUpperCase())) {
+      const id = rawVal.toUpperCase();
+      if (!ga4OrAdsIds.includes(id)) {
+        ga4OrAdsIds.push(id);
+        parts.push(
+          `<script async src="https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(id)}" data-slp-ssr-tag="1" data-slp-gtag-src="${id}"></script>`
+        );
+      }
+      gtagBootstrapped = true;
+    } else if (type === 'google_ads' && /^AW-[0-9]{6,15}$/.test(rawVal.toUpperCase())) {
+      const id = rawVal.toUpperCase();
+      if (!ga4OrAdsIds.includes(id)) {
+        ga4OrAdsIds.push(id);
+        parts.push(
+          `<script async src="https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(id)}" data-slp-ssr-tag="1" data-slp-gtag-src="${id}"></script>`
+        );
+      }
+      gtagBootstrapped = true;
+    } else if (type === 'gtm' && /^GTM-[A-Z0-9]{4,16}$/.test(rawVal.toUpperCase())) {
+      const id = rawVal.toUpperCase();
+      parts.push(
+        `<script data-slp-ssr-tag="1" data-slp-gtm-id="${id}">(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src='https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);})(window,document,'script','dataLayer','${id}');</script>`
+      );
+    } else if (type === 'meta_pixel' && /^[0-9]{8,22}$/.test(rawVal)) {
+      parts.push(
+        `<script data-slp-ssr-tag="1" data-slp-pixel-id="${rawVal}">!function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,document,'script','https://connect.facebook.net/en_US/fbevents.js');fbq('init','${rawVal}');fbq('track','PageView');</script>`
+      );
+    } else if (
+      (type === 'google_verify' || type === 'bing_verify' || type === 'pinterest_verify') &&
+      /^[a-zA-Z0-9_\-.=+/]{4,180}$/.test(rawVal)
+    ) {
+      const name =
+        type === 'google_verify'
+          ? 'google-site-verification'
+          : type === 'bing_verify'
+            ? 'msvalidate.01'
+            : 'p:domain_verify';
+      parts.push(
+        `<meta name="${name}" content="${escapeHtmlAttr(rawVal)}" data-slp-ssr-tag="1" />`
+      );
+    } else if (
+      type === 'custom_meta' &&
+      /^[a-zA-Z0-9._:-]{2,64}$/.test(metaName) &&
+      /^[^<>\r\n]{1,200}$/.test(rawVal)
+    ) {
+      parts.push(
+        `<meta name="${escapeHtmlAttr(metaName)}" content="${escapeHtmlAttr(rawVal)}" data-slp-ssr-tag="1" />`
+      );
+    }
+  }
+
+  if (gtagBootstrapped && ga4OrAdsIds.length > 0) {
+    const configCalls = ga4OrAdsIds.map((id) => `gtag('config','${id}');`).join('');
+    parts.push(
+      `<script data-slp-ssr-tag="1">window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());${configCalls}</script>`
+    );
+  }
+
+  return parts.join('\n    ');
+}
+
 const CANONICAL_SITE_URL = 'https://softlifepicks.com';
 
 function getBaseUrl(_req: Request): string {
@@ -4057,6 +4162,7 @@ async function startServer() {
     categories: FirestoreDocument[];
     products: FirestoreDocument[];
     authors: FirestoreDocument[];
+    siteTags: FirestoreDocument[];
     globalDoc: FirestoreDocument | null;
     homeDoc: FirestoreDocument | null;
   } | null = null;
@@ -4066,20 +4172,23 @@ async function startServer() {
     if (seoDataCache && seoDataCache.expiresAt > now) {
       return seoDataCache;
     }
-    const [articles, categories, products, authors, globalDoc, homeDoc] = await Promise.all([
-      fetchPublicFirestoreCollection('articles', true),
-      fetchPublicFirestoreCollection('categories'),
-      fetchPublicFirestoreCollection('products'),
-      fetchPublicFirestoreCollection('publicAuthors'),
-      fetchPublicFirestoreDoc('siteSettings', 'global'),
-      fetchPublicFirestoreDoc('siteSettings', 'homepage'),
-    ]);
+    const [articles, categories, products, authors, siteTags, globalDoc, homeDoc] =
+      await Promise.all([
+        fetchPublicFirestoreCollection('articles', true),
+        fetchPublicFirestoreCollection('categories'),
+        fetchPublicFirestoreCollection('products'),
+        fetchPublicFirestoreCollection('publicAuthors'),
+        fetchEnabledPublicSiteTags(),
+        fetchPublicFirestoreDoc('siteSettings', 'global'),
+        fetchPublicFirestoreDoc('siteSettings', 'homepage'),
+      ]);
     seoDataCache = {
       expiresAt: now + 60_000,
       articles,
       categories,
       products,
       authors,
+      siteTags,
       globalDoc,
       homeDoc,
     };
@@ -5243,7 +5352,7 @@ async function startServer() {
           cleanPath === '/lp' ||
           cleanPath.startsWith('/lp/')
         ) {
-          const robotsHtml = htmlTemplate
+          let robotsHtml = htmlTemplate
             .replace(
               /<meta\s+name="robots"[^>]*>/i,
               '<meta name="robots" content="noindex, nofollow" />'
@@ -5252,6 +5361,14 @@ async function startServer() {
               /<!--canonical-placeholder-->|<link\s+rel="canonical"[^>]*>/i,
               `<link rel="canonical" href="${escapeHtmlAttr(`${baseUrl}${cleanPath}`)}" />`
             );
+          // Inject verified site tags (GA4, GTM, Meta Pixel) on public /search and /lp/ routes, never /admin
+          if (!cleanPath.startsWith('/admin')) {
+            const snapshotForTags = await getCachedSeoSnapshot();
+            const ssrTagsHtml = buildSafeSsrSiteTagsHtml(snapshotForTags.siteTags);
+            if (ssrTagsHtml) {
+              robotsHtml = robotsHtml.replace('</head>', `    ${ssrTagsHtml}\n  </head>`);
+            }
+          }
           res.setHeader('Cache-Control', 'no-cache').type('text/html').send(robotsHtml);
           return;
         }
@@ -5827,6 +5944,7 @@ async function startServer() {
             }" />`
           );
 
+        const ssrSiteTagsHtml = buildSafeSsrSiteTagsHtml(snapshot.siteTags);
         const extraTags = [
           `<meta property="og:url" content="${safeCanonical}" />`,
           ...profileMetaTags,
@@ -5836,6 +5954,7 @@ async function startServer() {
                 `<meta name="twitter:image" content="${safeImg}" />`,
               ]
             : []),
+          ...(ssrSiteTagsHtml ? [ssrSiteTagsHtml] : []),
         ].join('\n    ');
 
         if (ssrJsonLd) {

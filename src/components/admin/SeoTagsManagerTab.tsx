@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
+  AlertTriangle,
   Check,
   CheckCircle2,
   Code2,
@@ -26,6 +28,7 @@ import {
   type SiteTag,
   type SiteTagType,
 } from '../../lib/siteTags';
+import { sendGa4TestHit } from '../SiteTagsInjector';
 import { ConfirmDialog } from './ConfirmDialog';
 
 interface SeoTagsManagerTabProps {
@@ -71,6 +74,10 @@ export function SeoTagsManagerTab({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [expandedSnippetId, setExpandedSnippetId] = useState<string | null>(null);
   const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [testingId, setTestingId] = useState<string | null>(null);
+  const [testResults, setTestResults] = useState<
+    Record<string, { status: 'sent' | 'blocked' | 'invalid'; message: string }>
+  >({});
   const [pendingDeleteTag, setPendingDeleteTag] = useState<SiteTag | null>(null);
   const [deleting, setDeleting] = useState(false);
 
@@ -297,6 +304,17 @@ export function SeoTagsManagerTab({
       window.setTimeout(() => setCopiedId((cur) => (cur === tag.id ? null : cur)), 1800);
     } catch {
       setCopiedId(null);
+    }
+  };
+
+  const handleTestGa4 = async (tag: SiteTag) => {
+    if (testingId) return;
+    setTestingId(tag.id);
+    try {
+      const result = await sendGa4TestHit(tag.value);
+      setTestResults((prev) => ({ ...prev, [tag.id]: result }));
+    } finally {
+      setTestingId(null);
     }
   };
 
@@ -611,6 +629,22 @@ export function SeoTagsManagerTab({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      {tag.type === 'ga4' && tag.enabled && (
+                        <button
+                          type="button"
+                          onClick={() => void handleTestGa4(tag)}
+                          disabled={testingId === tag.id}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#C6DEC9] bg-[#EEF6F0] text-[11px] font-medium text-[#2D5F36] hover:bg-[#E2EFE5] cursor-pointer disabled:opacity-50"
+                        >
+                          {testingId === tag.id ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Activity className="w-3.5 h-3.5" />
+                          )}
+                          <span>{testingId === tag.id ? 'Testing...' : 'Test Hit'}</span>
+                        </button>
+                      )}
+
                       <button
                         type="button"
                         onClick={() => handleToggleEnabled(tag)}
@@ -674,6 +708,23 @@ export function SeoTagsManagerTab({
                     </div>
                   </div>
 
+                  {testResults[tag.id] && (
+                    <div
+                      className={`rounded-xl px-3.5 py-2.5 flex items-start gap-2 text-xs border ${
+                        testResults[tag.id].status === 'sent'
+                          ? 'bg-[#F2F8F3] border-[#BFD8C4] text-[#2D5F36]'
+                          : 'bg-[#FFFBF2] border-[#EAD7B1] text-[#6B4F1D]'
+                      }`}
+                    >
+                      {testResults[tag.id].status === 'sent' ? (
+                        <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                      ) : (
+                        <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                      )}
+                      <span className="leading-relaxed">{testResults[tag.id].message}</span>
+                    </div>
+                  )}
+
                   {snippetOpen && (
                     <pre className="rounded-xl bg-[#23201E] text-[#F5EFE9] p-3.5 text-[11px] font-mono overflow-x-auto leading-relaxed">
                       {buildTagSnippetPreview(tag)}
@@ -690,10 +741,10 @@ export function SeoTagsManagerTab({
       <div className="rounded-xl border border-[#EAD7B1] bg-[#FFFBF2] px-4 py-3.5 flex items-start gap-2.5 text-xs text-[#6B4F1D]">
         <Info className="w-4 h-4 shrink-0 mt-0.5" />
         <p className="leading-relaxed">
-          After adding and enabling your GA4 Measurement ID, open your published SoftLifePicks site and check{' '}
-          <strong>Google Analytics → Reports → Realtime</strong> to verify live hits immediately. The
-          &ldquo;Data collection isn&rsquo;t active&rdquo; banner on the Web Stream screen can take up to{' '}
-          <strong>48 hours</strong> to clear after your first real visits.
+          Enabled tags are injected directly into your public site&rsquo;s{' '}
+          <span className="font-mono">&lt;head&gt;</span> and also track page transitions automatically.
+          Click <strong>Test Hit</strong> on your GA4 tag above (or open your published site), then check{' '}
+          <strong>Google Analytics → Reports → Realtime</strong> to confirm hits within ~30 seconds.
         </p>
       </div>
 

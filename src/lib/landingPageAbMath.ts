@@ -133,8 +133,11 @@ export function extractTimestampMillis(value: unknown): number {
   if (typeof value === 'number' && Number.isFinite(value)) return value;
   if (value instanceof Date) return value.getTime();
   if (typeof value === 'object' && value !== null && 'toMillis' in value) {
-    const fn = (value as { toMillis?: () => number }).toMillis;
-    if (typeof fn === 'function') return fn();
+    const ts = value as { toMillis?: () => number };
+    if (typeof ts.toMillis === 'function') {
+      const ms = ts.toMillis();
+      return Number.isFinite(ms) ? ms : 0;
+    }
   }
   if (typeof value === 'object' && value !== null && 'seconds' in value) {
     const seconds = Number((value as { seconds?: unknown }).seconds);

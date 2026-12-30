@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  GripVertical,
   HelpCircle,
   Image as ImageIcon,
   LayoutTemplate,
@@ -30,17 +31,53 @@ import { LandingPageImageInput } from './LandingPageImageInput';
 
 export const BLOCK_META: Record<
   LandingBlockType,
-  { label: string; icon: React.ComponentType<{ className?: string }> }
+  { label: string; description: string; icon: React.ComponentType<{ className?: string }> }
 > = {
-  hero: { label: 'Hero Banner', icon: LayoutTemplate },
-  text: { label: 'Text Section', icon: Type },
-  image: { label: 'Feature Image', icon: ImageIcon },
-  'product-grid': { label: 'Product & Affiliate Grid', icon: Package },
-  features: { label: 'Benefits / Highlights', icon: Sparkles },
-  testimonial: { label: 'Testimonial Quote', icon: Quote },
-  faq: { label: 'FAQ Accordion', icon: HelpCircle },
-  cta: { label: 'CTA Callout Box', icon: MousePointerClick },
-  divider: { label: 'Divider / Spacer', icon: Minus },
+  hero: {
+    label: 'Hero Banner',
+    description: 'Headline, subcopy, visual, and primary CTA',
+    icon: LayoutTemplate,
+  },
+  text: {
+    label: 'Text Section',
+    description: 'Editorial copy, story, or campaign overview',
+    icon: Type,
+  },
+  image: {
+    label: 'Feature Image',
+    description: 'Full-width or framed photo with caption',
+    icon: ImageIcon,
+  },
+  'product-grid': {
+    label: 'Product & Affiliate Grid',
+    description: 'Curated cards imported from your catalog',
+    icon: Package,
+  },
+  features: {
+    label: 'Benefits / Highlights',
+    description: 'Scannable checklist or icon highlights',
+    icon: Sparkles,
+  },
+  testimonial: {
+    label: 'Testimonial Quote',
+    description: 'Featured reader review or social proof',
+    icon: Quote,
+  },
+  faq: {
+    label: 'FAQ Accordion',
+    description: 'Expandable answers to buyer questions',
+    icon: HelpCircle,
+  },
+  cta: {
+    label: 'CTA Callout Box',
+    description: 'High-contrast conversion banner & button',
+    icon: MousePointerClick,
+  },
+  divider: {
+    label: 'Divider / Spacer',
+    description: 'Subtle line or vertical breathing room',
+    icon: Minus,
+  },
 };
 
 function CtaFields({
@@ -142,6 +179,17 @@ interface LandingPageBlockEditorProps {
   mediaItems: MediaItem[];
   products: Product[];
   affiliateLinks: AffiliateLink[];
+  expanded?: boolean;
+  onToggleExpand?: () => void;
+  isSelected?: boolean;
+  isDragging?: boolean;
+  isDragOver?: boolean;
+  onSelect?: () => void;
+  onDragStart?: (e: React.DragEvent<HTMLDivElement>) => void;
+  onDragOver?: (e: React.DragEvent<HTMLDivElement>) => void;
+  onDragLeave?: () => void;
+  onDrop?: (e: React.DragEvent<HTMLDivElement>) => void;
+  onDragEnd?: () => void;
   onChange: (next: LandingPageBlock) => void;
   onMove: (direction: 'up' | 'down') => void;
   onDuplicate: () => void;
@@ -156,16 +204,38 @@ export function LandingPageBlockEditor({
   mediaItems,
   products,
   affiliateLinks,
+  expanded: controlledExpanded,
+  onToggleExpand,
+  isSelected = false,
+  isDragging = false,
+  isDragOver = false,
+  onSelect,
+  onDragStart,
+  onDragOver,
+  onDragLeave,
+  onDrop,
+  onDragEnd,
   onChange,
   onMove,
   onDuplicate,
   onDelete,
   onMediaUploaded,
 }: LandingPageBlockEditorProps) {
-  const [expanded, setExpanded] = useState(index === 0);
+  const [internalExpanded, setInternalExpanded] = useState(index === 0);
+  const expanded = controlledExpanded ?? internalExpanded;
+  const toggleExpand = () => {
+    if (onToggleExpand) {
+      onToggleExpand();
+    } else {
+      setInternalExpanded((v) => !v);
+    }
+    onSelect?.();
+  };
   const [importProdId, setImportProdId] = useState('');
   const meta = BLOCK_META[block.type];
   const Icon = meta.icon;
+  const sectionNumber = String(index + 1).padStart(2, '0');
+  const canDrag = Boolean(onDragStart && onDrop);
 
   const summary = (() => {
     switch (block.type) {
@@ -221,32 +291,66 @@ export function LandingPageBlockEditor({
   };
 
   return (
-    <div className="bg-white border border-[#EAE1D8] rounded-2xl overflow-hidden">
-      <div className="px-4 py-3 flex items-center justify-between gap-2 bg-[#FCF9F6]">
-        <button
-          type="button"
-          onClick={() => setExpanded((v) => !v)}
-          className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
-        >
-          <span className="w-7 h-7 rounded-lg bg-[#F4E8E5] text-[#A56572] flex items-center justify-center shrink-0">
-            <Icon className="w-3.5 h-3.5" />
-          </span>
-          <div className="min-w-0">
-            <div className="text-xs font-semibold text-[#34312F]">{meta.label}</div>
-            <div className="text-[11px] text-[#7B736C] truncate">{summary}</div>
-          </div>
-          {expanded ? (
-            <ChevronUp className="w-4 h-4 text-[#7B736C] ml-auto shrink-0" />
-          ) : (
-            <ChevronDown className="w-4 h-4 text-[#7B736C] ml-auto shrink-0" />
+    <div
+      onMouseDown={() => onSelect?.()}
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
+      className={`bg-white border rounded-2xl overflow-hidden transition-all ${
+        isDragOver
+          ? 'border-[#A56572] border-dashed ring-2 ring-[#A56572]/25 bg-[#FAF0F2]/30'
+          : isSelected
+            ? 'border-[#A56572] ring-1 ring-[#A56572]/20 shadow-sm'
+            : 'border-[#EAE1D8] hover:border-[#D7CBC0]'
+      } ${isDragging ? 'opacity-50 scale-[0.99]' : ''}`}
+    >
+      <div className="px-3 py-2.5 flex items-center justify-between gap-2 bg-[#FCF9F6]">
+        <div className="flex items-center gap-1.5 min-w-0 flex-1">
+          {canDrag && (
+            <div
+              draggable
+              onDragStart={onDragStart}
+              onDragEnd={onDragEnd}
+              title="Drag to reorder section"
+              aria-label="Drag to reorder section"
+              className="p-1 -ml-1 rounded-md text-[#B3A89E] hover:text-[#5E5751] hover:bg-[#EAE1D8]/50 cursor-grab active:cursor-grabbing shrink-0"
+            >
+              <GripVertical className="w-3.5 h-3.5" />
+            </div>
           )}
-        </button>
+          <span className="text-[10px] font-mono font-semibold text-[#9A8F85] tabular-nums w-4 shrink-0">
+            {sectionNumber}
+          </span>
+          <button
+            type="button"
+            onClick={toggleExpand}
+            className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
+          >
+            <span
+              className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
+                isSelected ? 'bg-[#A56572] text-white' : 'bg-[#F4E8E5] text-[#A56572]'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+            </span>
+            <div className="min-w-0">
+              <div className="text-xs font-semibold text-[#34312F]">{meta.label}</div>
+              <div className="text-[11px] text-[#7B736C] truncate">{summary}</div>
+            </div>
+            {expanded ? (
+              <ChevronUp className="w-4 h-4 text-[#7B736C] ml-auto shrink-0" />
+            ) : (
+              <ChevronDown className="w-4 h-4 text-[#7B736C] ml-auto shrink-0" />
+            )}
+          </button>
+        </div>
 
         <div className="flex items-center gap-0.5 shrink-0">
           <button
             type="button"
             disabled={index === 0}
             onClick={() => onMove('up')}
+            title="Move up"
             aria-label="Move section up"
             className="p-1.5 rounded-lg text-[#7B736C] hover:bg-[#EAE1D8]/60 hover:text-[#34312F] disabled:opacity-30 cursor-pointer"
           >
@@ -256,6 +360,7 @@ export function LandingPageBlockEditor({
             type="button"
             disabled={index === total - 1}
             onClick={() => onMove('down')}
+            title="Move down"
             aria-label="Move section down"
             className="p-1.5 rounded-lg text-[#7B736C] hover:bg-[#EAE1D8]/60 hover:text-[#34312F] disabled:opacity-30 cursor-pointer"
           >
@@ -264,6 +369,7 @@ export function LandingPageBlockEditor({
           <button
             type="button"
             onClick={onDuplicate}
+            title="Duplicate section"
             aria-label="Duplicate section"
             className="p-1.5 rounded-lg text-[#7B736C] hover:bg-[#EAE1D8]/60 hover:text-[#34312F] cursor-pointer"
           >
@@ -272,6 +378,7 @@ export function LandingPageBlockEditor({
           <button
             type="button"
             onClick={onDelete}
+            title="Delete section"
             aria-label="Delete section"
             className="p-1.5 rounded-lg text-[#9E3535] hover:bg-[#FDF2F2] cursor-pointer"
           >

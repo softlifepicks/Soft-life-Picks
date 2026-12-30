@@ -413,8 +413,11 @@ function sanitizeBlocks(blocks: LandingPageBlock[]): LandingPageBlock[] {
 function getTimestampMillis(value: unknown): number {
   if (!value) return 0;
   if (typeof value === 'object' && value !== null && 'toMillis' in value) {
-    const fn = (value as { toMillis?: () => number }).toMillis;
-    if (typeof fn === 'function') return fn();
+    const ts = value as { toMillis?: () => number };
+    if (typeof ts.toMillis === 'function') {
+      const ms = ts.toMillis();
+      return Number.isFinite(ms) ? ms : 0;
+    }
   }
   if (typeof value === 'string') {
     const ms = Date.parse(value);
@@ -435,6 +438,46 @@ export async function fetchLandingPagesLimited(): Promise<LandingPage[]> {
       .sort((a, b) => getTimestampMillis(b.updatedAt) - getTimestampMillis(a.updatedAt));
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'landingPages');
+  }
+}
+
+export interface LandingPageActivityEntry {
+  id: string;
+  actorName: string;
+  action: string;
+  targetTitle: string;
+  createdAt?: unknown;
+}
+
+/**
+ * Fetches recent admin/editor activity entries for landing pages.
+ * Sorted client-side to avoid requiring a composite Firestore index.
+ */
+export async function fetchLandingPageActivityLogs(
+  maxDocs = 30
+): Promise<LandingPageActivityEntry[]> {
+  try {
+    const q = query(
+      collection(db, 'activityLogs'),
+      where('targetType', '==', 'landing-page'),
+      limit(Math.max(1, Math.min(100, maxDocs)))
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => {
+        const data = d.data() as Partial<LandingPageActivityEntry>;
+        return {
+          id: data.id || d.id,
+          actorName: typeof data.actorName === 'string' ? data.actorName : 'Admin',
+          action: typeof data.action === 'string' ? data.action : 'updated landing page',
+          targetTitle: typeof data.targetTitle === 'string' ? data.targetTitle : '',
+          createdAt: data.createdAt,
+        };
+      })
+      .sort((a, b) => getTimestampMillis(b.createdAt) - getTimestampMillis(a.createdAt));
+  } catch (err) {
+    console.warn('Landing page activity logs unavailable:', err);
+    return [];
   }
 }
 

@@ -1,26 +1,34 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   ArrowLeft,
   Check,
   Copy,
   ExternalLink,
   Eye,
   Flame,
+  FoldVertical,
   Globe,
   Layers,
   Loader2,
   Lock,
   Monitor,
+  MousePointerClick,
   Palette,
   Pencil,
   Plus,
+  Redo2,
+  RefreshCw,
   Rocket,
   Save,
   Search,
   Settings2,
   Smartphone,
   Split,
+  Tablet,
   Trash2,
+  Undo2,
+  UnfoldVertical,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import {
@@ -33,6 +41,7 @@ import {
   fetchLandingPageAbDailyStats,
   fetchLandingPageAbStat,
   fetchLandingPageAbStatsMap,
+  fetchLandingPageActivityLogs,
   fetchLandingPageHeatmapClicks,
   fetchLandingPagesLimited,
   makeBlockId,
@@ -42,9 +51,11 @@ import {
   saveLandingPage,
   toggleLandingPageStatus,
 } from '../../lib/landingPageService';
+import type { LandingPageActivityEntry } from '../../lib/landingPageService';
 import {
   buildVariantPageSnapshot,
   computeAbTestMetrics,
+  extractTimestampMillis,
   formatPercent,
 } from '../../lib/landingPageAbMath';
 import { LandingPageRenderer } from '../../components/landing/LandingPageRenderer';
@@ -97,6 +108,30 @@ const COLOR_FIELDS: Array<{
   { key: 'accentTextColor', label: 'Button Text' },
 ];
 
+function formatRelativeActivity(value: unknown): string {
+  const ms = extractTimestampMillis(value);
+  if (!ms) return 'No activity yet';
+  const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+  if (diffSec < 60) return 'Just now';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  const diffDays = Math.floor(diffHr / 24);
+  if (diffDays < 30) return `${diffDays}d ago`;
+  return new Date(ms).toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+  });
+}
+
+function getPageTotalMetrics(stat?: LandingPageAbStat | null) {
+  const views = Math.max(0, Math.floor((stat?.viewsA || 0) + (stat?.viewsB || 0)));
+  const clicks = Math.max(0, Math.floor((stat?.conversionsA || 0) + (stat?.conversionsB || 0)));
+  const ctr = views > 0 ? (clicks / views) * 100 : 0;
+  return { views, clicks, ctr };
+}
+
 export function AdminLandingPagesView({
   mediaItems,
   products,
@@ -119,13 +154,32 @@ export function AdminLandingPagesView({
   const [slugTouched, setSlugTouched] = useState(false);
   const [editorTab, setEditorTab] = useState<EditorTab>('content');
   const [showPreview, setShowPreview] = useState(true);
-  const [previewDevice, setPreviewDevice] = useState<'desktop' | 'mobile'>('desktop');
+  const [previewDevice, setPreviewDevice] = useState<'desktop' | 'tablet' | 'mobile'>('desktop');
   const [saving, setSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [addBlockOpen, setAddBlockOpen] = useState(false);
 
+  // Editor history, unsaved guard, section selection & drag-and-drop state
+  const [savedSnapshot, setSavedSnapshot] = useState<string>('');
+  const [historyPast, setHistoryPast] = useState<LandingPage[]>([]);
+  const [historyFuture, setHistoryFuture] = useState<LandingPage[]>([]);
+  const [pendingLeaveEditor, setPendingLeaveEditor] = useState(false);
+  const [expandedBlockIds, setExpandedBlockIds] = useState<Set<string>>(() => new Set());
+  const [selectedBlockId, setSelectedBlockId] = useState<string | null>(null);
+  const [dragBlockIndex, setDragBlockIndex] = useState<number | null>(null);
+  const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
+  const editingRef = useRef<LandingPage | null>(null);
+  editingRef.current = editing;
+  const savingRef = useRef(false);
+  savingRef.current = saving;
+  const lastHistoryPushRef = useRef(0);
+  const previewScrollRef = useRef<HTMLDivElement | null>(null);
+  const handleSaveRef = useRef<(nextStatus?: LandingPageStatus) => Promise<void>>(async () => {});
+
   // A/B testing state
   const [abStatsMap, setAbStatsMap] = useState<Record<string, LandingPageAbStat>>({});
+  const [activityLogs, setActivityLogs] = useState<LandingPageActivityEntry[]>([]);
+  const [showAllActivity, setShowAllActivity] = useState(false);
   const [abDailyStats, setAbDailyStats] = useState<LandingPageAbDailyStat[]>([]);
   const [dateRange, setDateRange] = useState<LandingDateRangeFilter>({
     preset: 'all',
@@ -155,12 +209,14 @@ export function AdminLandingPagesView({
     setLoading(true);
     setLoadError('');
     try {
-      const [list, abMap] = await Promise.all([
+      const [list, abMap, logs] = await Promise.all([
         fetchLandingPagesLimited(),
         fetchLandingPageAbStatsMap(),
+        fetchLandingPageActivityLogs(30),
       ]);
       setPages(list);
       setAbStatsMap(abMap);
+      setActivityLogs(logs);
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'Unable to load landing pages.');
     } finally {
@@ -233,12 +289,34 @@ export function AdminLandingPagesView({
 
   const stats = useMemo(() => {
     const published = pages.filter((p) => p.status === 'published').length;
+    let totalViews = 0;
+    let totalClicks = 0;
+    for (const p of pages) {
+      const m = getPageTotalMetrics(abStatsMap[p.slug]);
+      totalViews += m.views;
+      totalClicks += m.clicks;
+    }
+    const avgCtr = totalViews > 0 ? (totalClicks / totalViews) * 100 : 0;
     return {
       total: pages.length,
       published,
       drafts: pages.length - published,
+      totalViews,
+      totalClicks,
+      avgCtr,
+      latestActivityAt: activityLogs[0]?.createdAt,
     };
-  }, [pages]);
+  }, [pages, abStatsMap, activityLogs]);
+
+  const latestActivityBySlug = useMemo(() => {
+    const map: Record<string, LandingPageActivityEntry> = {};
+    for (const page of pages) {
+      const needle = `/lp/${page.slug}`;
+      const match = activityLogs.find((entry) => entry.targetTitle.includes(needle));
+      if (match) map[page.slug] = match;
+    }
+    return map;
+  }, [pages, activityLogs]);
 
   const filteredPages = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -253,9 +331,54 @@ export function AdminLandingPagesView({
     });
   }, [pages, searchQuery, statusFilter]);
 
+  const MAX_EDITOR_HISTORY = 30;
+  const clonePage = (page: LandingPage): LandingPage =>
+    JSON.parse(JSON.stringify(page)) as LandingPage;
+
+  const isDirty = useMemo(() => {
+    if (!editing) return false;
+    return JSON.stringify(editing) !== savedSnapshot;
+  }, [editing, savedSnapshot]);
+
+  const scrollPreviewToBlock = useCallback((blockId: string) => {
+    if (!blockId) return;
+    window.setTimeout(() => {
+      const container = previewScrollRef.current;
+      if (!container) return;
+      const escaped =
+        typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+          ? CSS.escape(blockId)
+          : blockId.replace(/"/g, '\\"');
+      const target = container.querySelector<HTMLElement>(`[data-lp-block-id="${escaped}"]`);
+      if (!target) return;
+      const containerRect = container.getBoundingClientRect();
+      const targetRect = target.getBoundingClientRect();
+      const nextTop =
+        container.scrollTop +
+        (targetRect.top - containerRect.top) -
+        Math.max(24, (container.clientHeight - Math.min(targetRect.height, container.clientHeight)) / 2);
+      container.scrollTo({ top: Math.max(0, nextTop), behavior: 'smooth' });
+    }, 60);
+  }, []);
+
+  const initializeEditorState = (nextPage: LandingPage, markClean: boolean) => {
+    const cloned = clonePage(nextPage);
+    setEditing(cloned);
+    setSavedSnapshot(markClean ? JSON.stringify(cloned) : '');
+    setHistoryPast([]);
+    setHistoryFuture([]);
+    lastHistoryPushRef.current = 0;
+    const firstId = cloned.blocks[0]?.id || null;
+    setExpandedBlockIds(firstId ? new Set([firstId]) : new Set());
+    setSelectedBlockId(firstId);
+    setDragBlockIndex(null);
+    setDragOverIndex(null);
+    setPendingLeaveEditor(false);
+  };
+
   const openNew = () => {
     const fresh = createEmptyLandingPage(cmsUser?.uid || '');
-    setEditing(fresh);
+    initializeEditorState(fresh, true);
     setIsNew(true);
     setOriginalSlug('');
     setSlugTouched(false);
@@ -272,7 +395,7 @@ export function AdminLandingPagesView({
   };
 
   const openEdit = (page: LandingPage) => {
-    setEditing(JSON.parse(JSON.stringify(page)) as LandingPage);
+    initializeEditorState(page, true);
     setIsNew(false);
     setOriginalSlug(page.slug);
     setSlugTouched(true);
@@ -302,7 +425,7 @@ export function AdminLandingPagesView({
       status: 'draft',
       updatedBy: cmsUser?.uid || '',
     };
-    setEditing(copy);
+    initializeEditorState(copy, false);
     setIsNew(true);
     setOriginalSlug('');
     setSlugTouched(true);
@@ -324,6 +447,7 @@ export function AdminLandingPagesView({
         originalSlug: isNew ? undefined : originalSlug,
       });
       setEditing(saved);
+      setSavedSnapshot(JSON.stringify(saved));
       setIsNew(false);
       setOriginalSlug(saved.slug);
       setSlugTouched(true);
@@ -344,6 +468,7 @@ export function AdminLandingPagesView({
       setSaving(false);
     }
   };
+  handleSaveRef.current = handleSave;
 
   const handleQuickToggleStatus = async (page: LandingPage) => {
     const next: LandingPageStatus = page.status === 'published' ? 'draft' : 'published';
@@ -374,9 +499,121 @@ export function AdminLandingPagesView({
 
   const isEditingB = Boolean(editing?.abTest && activeVariant === 'B');
 
-  const mutateActiveBlocks = (updater: (blocks: LandingPageBlock[]) => LandingPageBlock[]) => {
-    setEditing((prev) => {
-      if (!prev) return prev;
+  const updateEditingWithHistory = (
+    updater: (prev: LandingPage) => LandingPage,
+    options?: { coalesce?: boolean },
+  ) => {
+    const prev = editingRef.current;
+    if (!prev) return;
+    const next = updater(prev);
+    if (next === prev) return;
+    const now = Date.now();
+    const shouldCoalesce = Boolean(options?.coalesce) && now - lastHistoryPushRef.current < 800;
+    if (!shouldCoalesce) {
+      const snapshot = clonePage(prev);
+      setHistoryPast((past) => [...past.slice(-(MAX_EDITOR_HISTORY - 1)), snapshot]);
+      setHistoryFuture([]);
+    }
+    lastHistoryPushRef.current = now;
+    setEditing(next);
+  };
+
+  const handleUndo = useCallback(() => {
+    const current = editingRef.current;
+    if (!current || historyPast.length === 0) return;
+    const previous = historyPast[historyPast.length - 1];
+    setHistoryPast((past) => past.slice(0, -1));
+    setHistoryFuture((future) => [clonePage(current), ...future.slice(0, MAX_EDITOR_HISTORY - 1)]);
+    lastHistoryPushRef.current = 0;
+    setEditing(clonePage(previous));
+  }, [historyPast]);
+
+  const handleRedo = useCallback(() => {
+    const current = editingRef.current;
+    if (!current || historyFuture.length === 0) return;
+    const next = historyFuture[0];
+    setHistoryFuture((future) => future.slice(1));
+    setHistoryPast((past) => [...past.slice(-(MAX_EDITOR_HISTORY - 1)), clonePage(current)]);
+    lastHistoryPushRef.current = 0;
+    setEditing(clonePage(next));
+  }, [historyFuture]);
+
+  // Warn before closing tab with unsaved edits
+  useEffect(() => {
+    if (!editing || !isDirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [editing, isDirty]);
+
+  // Keyboard shortcuts: Cmd/Ctrl+S to save, Cmd/Ctrl+Z & Cmd/Ctrl+Shift+Z / Ctrl+Y for undo/redo
+  useEffect(() => {
+    if (!editing) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const mod = e.metaKey || e.ctrlKey;
+      if (!mod) return;
+      const key = e.key.toLowerCase();
+      if (key === 's') {
+        e.preventDefault();
+        if (!savingRef.current) {
+          void handleSaveRef.current();
+        }
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      const isFormField =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+      if (isFormField) return;
+      if (key === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        handleUndo();
+      } else if ((key === 'z' && e.shiftKey) || (key === 'y' && !e.shiftKey)) {
+        e.preventDefault();
+        handleRedo();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [editing, handleUndo, handleRedo]);
+
+  const requestLeaveEditor = () => {
+    if (isDirty) {
+      setPendingLeaveEditor(true);
+      return;
+    }
+    setEditing(null);
+  };
+
+  const switchActiveVariant = (nextVariant: LandingVariantKey) => {
+    setActiveVariant(nextVariant);
+    setDragBlockIndex(null);
+    setDragOverIndex(null);
+    if (!editing) return;
+    const blocks =
+      nextVariant === 'B' && editing.abTest ? editing.abTest.blocksB : editing.blocks;
+    const firstId = blocks[0]?.id || null;
+    if (firstId) {
+      setSelectedBlockId(firstId);
+      setExpandedBlockIds((prev) => {
+        const hasAnyVisible = blocks.some((b) => prev.has(b.id));
+        if (hasAnyVisible) return prev;
+        return new Set([...prev, firstId]);
+      });
+    }
+  };
+
+  const mutateActiveBlocks = (
+    updater: (blocks: LandingPageBlock[]) => LandingPageBlock[],
+    options?: { coalesce?: boolean },
+  ) => {
+    updateEditingWithHistory((prev) => {
       if (activeVariant === 'B' && prev.abTest) {
         return {
           ...prev,
@@ -387,60 +624,107 @@ export function AdminLandingPagesView({
         };
       }
       return { ...prev, blocks: updater(prev.blocks) };
-    });
+    }, options);
   };
 
   const updateActiveTheme = (nextTheme: LandingPageTheme) => {
-    setEditing((prev) => {
-      if (!prev) return prev;
-      if (activeVariant === 'B' && prev.abTest) {
-        return {
-          ...prev,
-          abTest: {
-            ...prev.abTest,
-            themeB: nextTheme,
-          },
-        };
-      }
-      return { ...prev, theme: nextTheme };
-    });
+    updateEditingWithHistory(
+      (prev) => {
+        if (activeVariant === 'B' && prev.abTest) {
+          return {
+            ...prev,
+            abTest: {
+              ...prev.abTest,
+              themeB: nextTheme,
+            },
+          };
+        }
+        return { ...prev, theme: nextTheme };
+      },
+      { coalesce: true },
+    );
   };
 
   const updateBlock = (id: string, next: LandingPageBlock) => {
-    mutateActiveBlocks((blocks) => blocks.map((b) => (b.id === id ? next : b)));
+    mutateActiveBlocks((blocks) => blocks.map((b) => (b.id === id ? next : b)), { coalesce: true });
   };
 
   const moveBlock = (index: number, direction: 'up' | 'down') => {
+    let movedId = '';
     mutateActiveBlocks((blocks) => {
       const target = direction === 'up' ? index - 1 : index + 1;
       if (target < 0 || target >= blocks.length) return blocks;
       const next = [...blocks];
       const [item] = next.splice(index, 1);
+      movedId = item.id;
       next.splice(target, 0, item);
       return next;
     });
+    if (movedId) {
+      setSelectedBlockId(movedId);
+      scrollPreviewToBlock(movedId);
+    }
+  };
+
+  const reorderBlock = (fromIndex: number, toIndex: number) => {
+    if (fromIndex === toIndex || fromIndex < 0 || toIndex < 0) return;
+    let movedId = '';
+    mutateActiveBlocks((blocks) => {
+      if (fromIndex >= blocks.length || toIndex >= blocks.length) return blocks;
+      const next = [...blocks];
+      const [item] = next.splice(fromIndex, 1);
+      movedId = item.id;
+      next.splice(toIndex, 0, item);
+      return next;
+    });
+    if (movedId) {
+      setSelectedBlockId(movedId);
+      scrollPreviewToBlock(movedId);
+    }
   };
 
   const duplicateBlock = (index: number) => {
+    let newId = '';
     mutateActiveBlocks((blocks) => {
       if (blocks.length >= MAX_LANDING_BLOCKS) return blocks;
       const clone = JSON.parse(JSON.stringify(blocks[index])) as LandingPageBlock;
       clone.id = makeBlockId(clone.type);
+      newId = clone.id;
       const next = [...blocks];
       next.splice(index + 1, 0, clone);
       return next;
     });
+    if (newId) {
+      setExpandedBlockIds((prev) => new Set([...prev, newId]));
+      setSelectedBlockId(newId);
+      scrollPreviewToBlock(newId);
+    }
   };
 
   const removeBlock = (id: string) => {
     mutateActiveBlocks((blocks) => blocks.filter((b) => b.id !== id));
+    setExpandedBlockIds((prev) => {
+      if (!prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
+    setSelectedBlockId((curr) => (curr === id ? null : curr));
   };
 
   const addBlock = (type: LandingBlockType) => {
+    const newBlock = createDefaultLandingBlock(type);
+    let added = false;
     mutateActiveBlocks((blocks) => {
       if (blocks.length >= MAX_LANDING_BLOCKS) return blocks;
-      return [...blocks, createDefaultLandingBlock(type)];
+      added = true;
+      return [...blocks, newBlock];
     });
+    if (added) {
+      setExpandedBlockIds((prev) => new Set([...prev, newBlock.id]));
+      setSelectedBlockId(newBlock.id);
+      scrollPreviewToBlock(newBlock.id);
+    }
     setAddBlockOpen(false);
   };
 
@@ -467,20 +751,38 @@ export function AdminLandingPagesView({
         {/* Top Builder Header */}
         <div className="sticky top-0 z-20 bg-[#FAF7F4]/95 backdrop-blur-sm border-b border-[#EAE1D8] -mx-4 sm:-mx-6 lg:-mx-8 px-4 sm:px-6 lg:px-8 py-3.5">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
+            <div className="flex items-center gap-3 min-w-0 flex-1">
               <button
                 type="button"
-                onClick={() => setEditing(null)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[#DFD5CA] bg-white text-xs font-medium text-[#5E5751] hover:text-[#34312F] cursor-pointer"
+                onClick={requestLeaveEditor}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[#DFD5CA] bg-white text-xs font-medium text-[#5E5751] hover:text-[#34312F] shrink-0 cursor-pointer"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
                 All Pages
               </button>
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <h2 className="font-serif text-lg sm:text-xl font-semibold text-[#34312F] truncate">
-                    {editing.title || 'Untitled Landing Page'}
-                  </h2>
+              <div className="min-w-0 flex-1 max-w-md">
+                <div className="flex items-center gap-2 min-w-0">
+                  <input
+                    type="text"
+                    value={editing.title}
+                    onChange={(e) =>
+                      updateEditingWithHistory(
+                        (prev) => ({
+                          ...prev,
+                          title: e.target.value,
+                          slug:
+                            !slugTouched && isNew
+                              ? normalizeLandingSlug(e.target.value)
+                              : prev.slug,
+                        }),
+                        { coalesce: true },
+                      )
+                    }
+                    placeholder="Untitled Landing Page"
+                    aria-label="Landing page title"
+                    maxLength={120}
+                    className="font-serif text-lg sm:text-xl font-semibold text-[#34312F] bg-transparent border-b border-transparent hover:border-[#DFD5CA] focus:border-[#A56572] focus:outline-none truncate min-w-0 w-full max-w-[300px]"
+                  />
                   <span
                     className={`px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wide shrink-0 ${
                       editing.status === 'published'
@@ -490,6 +792,18 @@ export function AdminLandingPagesView({
                   >
                     {editing.status}
                   </span>
+                  <span
+                    className={`hidden sm:inline-flex items-center gap-1 text-[10px] font-medium shrink-0 ${
+                      isDirty ? 'text-[#9B5C1E]' : 'text-[#7B736C]'
+                    }`}
+                  >
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        isDirty ? 'bg-[#C97B2E]' : 'bg-[#3A8F52]'
+                      }`}
+                    />
+                    {isDirty ? 'Unsaved' : 'Saved'}
+                  </span>
                 </div>
                 <p className="text-[11px] text-[#7B736C] truncate">
                   Direct link only: <span className="font-mono">{buildLandingPagePath(editing.slug)}</span>
@@ -498,6 +812,28 @@ export function AdminLandingPagesView({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center rounded-full border border-[#DFD5CA] bg-white p-0.5">
+                <button
+                  type="button"
+                  disabled={historyPast.length === 0}
+                  onClick={handleUndo}
+                  title="Undo (Ctrl/Cmd+Z)"
+                  aria-label="Undo"
+                  className="p-1.5 rounded-full text-[#5E5751] hover:bg-[#F5EFE9] hover:text-[#34312F] disabled:opacity-30 cursor-pointer"
+                >
+                  <Undo2 className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={historyFuture.length === 0}
+                  onClick={handleRedo}
+                  title="Redo (Ctrl/Cmd+Shift+Z)"
+                  aria-label="Redo"
+                  className="p-1.5 rounded-full text-[#5E5751] hover:bg-[#F5EFE9] hover:text-[#34312F] disabled:opacity-30 cursor-pointer"
+                >
+                  <Redo2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
               <button
                 type="button"
                 onClick={() => void handleCopyUrl(editing.slug)}
@@ -542,6 +878,7 @@ export function AdminLandingPagesView({
                 type="button"
                 disabled={saving}
                 onClick={() => void handleSave('draft')}
+                title="Save Draft (Ctrl/Cmd+S saves current status)"
                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-[#34312F] text-xs font-medium text-[#34312F] hover:bg-[#F5EFE9] disabled:opacity-60 cursor-pointer"
               >
                 <Save className="w-3.5 h-3.5" />
@@ -551,6 +888,7 @@ export function AdminLandingPagesView({
                 type="button"
                 disabled={saving}
                 onClick={() => void handleSave('published')}
+                title="Publish or update live page"
                 className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-[#A56572] hover:bg-[#8E535F] text-white text-xs font-medium disabled:opacity-60 cursor-pointer"
               >
                 {saving ? (
@@ -631,7 +969,7 @@ export function AdminLandingPagesView({
                 <div className="inline-flex items-center gap-1">
                   <button
                     type="button"
-                    onClick={() => setActiveVariant('A')}
+                    onClick={() => switchActiveVariant('A')}
                     className={`px-3 py-1 rounded-full text-[11px] font-semibold cursor-pointer ${
                       effectiveVariant === 'A'
                         ? 'bg-[#34312F] text-white'
@@ -642,7 +980,7 @@ export function AdminLandingPagesView({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setActiveVariant('B')}
+                    onClick={() => switchActiveVariant('B')}
                     className={`px-3 py-1 rounded-full text-[11px] font-semibold cursor-pointer ${
                       effectiveVariant === 'B'
                         ? 'bg-[#A56572] text-white'
@@ -656,63 +994,166 @@ export function AdminLandingPagesView({
             )}
 
             {/* CONTENT & LAYOUT TAB */}
-            {editorTab === 'content' && (
-              <div className="space-y-3">
-                {activeBlocks.length === 0 ? (
-                  <div className="bg-white border border-dashed border-[#DFD5CA] rounded-2xl p-8 text-center text-xs text-[#7B736C]">
-                    No sections in Variation {effectiveVariant} yet. Click “Add Section” below to start building.
-                  </div>
-                ) : (
-                  activeBlocks.map((block, idx) => (
-                    <LandingPageBlockEditor
-                      key={block.id}
-                      block={block}
-                      index={idx}
-                      total={activeBlocks.length}
-                      mediaItems={mediaItems}
-                      products={products}
-                      affiliateLinks={affiliateLinks}
-                      onChange={(next) => updateBlock(block.id, next)}
-                      onMove={(dir) => moveBlock(idx, dir)}
-                      onDuplicate={() => duplicateBlock(idx)}
-                      onDelete={() => removeBlock(block.id)}
-                      onMediaUploaded={onRefreshGlobal}
-                    />
-                  ))
-                )}
-
-                <div className="relative">
-                  <button
-                    type="button"
-                    disabled={activeBlocks.length >= MAX_LANDING_BLOCKS}
-                    onClick={() => setAddBlockOpen((v) => !v)}
-                    className="w-full py-3 rounded-2xl border-2 border-dashed border-[#D8CBBF] bg-[#FCF9F6] hover:border-[#A56572] hover:bg-[#FAF0F2] text-xs font-semibold text-[#5E5751] hover:text-[#7A3F4B] inline-flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-40"
-                  >
-                    <Plus className="w-4 h-4" />
-                    Add Section to {isEditingB ? 'Variation B' : 'Variation A'} ({activeBlocks.length}/{MAX_LANDING_BLOCKS})
-                  </button>
-                  {addBlockOpen && (
-                    <div className="mt-2 bg-white border border-[#EAE1D8] rounded-2xl p-3 grid grid-cols-2 sm:grid-cols-3 gap-2 shadow-sm">
-                      {(Object.keys(BLOCK_META) as LandingBlockType[]).map((type) => {
-                        const meta = BLOCK_META[type];
-                        const BIcon = meta.icon;
-                        return (
-                          <button
-                            key={type}
-                            type="button"
-                            onClick={() => addBlock(type)}
-                            className="flex items-center gap-2 px-3 py-2.5 rounded-xl border border-[#EAE1D8] hover:border-[#A56572] hover:bg-[#FAF0F2] text-left text-xs font-medium text-[#34312F] cursor-pointer"
-                          >
-                            <BIcon className="w-3.5 h-3.5 text-[#A56572] shrink-0" />
-                            <span className="truncate">{meta.label}</span>
-                          </button>
-                        );
-                      })}
+            {editorTab === 'content' && (() => {
+              const allExpanded =
+                activeBlocks.length > 0 && activeBlocks.every((b) => expandedBlockIds.has(b.id));
+              return (
+                <div className="space-y-3">
+                  {activeBlocks.length > 0 && (
+                    <div className="flex items-center justify-between gap-2 px-1">
+                      <div className="text-[11px] text-[#7B736C]">
+                        <span className="font-semibold text-[#34312F]">
+                          {activeBlocks.length} {activeBlocks.length === 1 ? 'section' : 'sections'}
+                        </span>
+                        <span className="hidden sm:inline"> · Drag handle to reorder</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (allExpanded) {
+                            setExpandedBlockIds((prev) => {
+                              const next = new Set(prev);
+                              for (const b of activeBlocks) next.delete(b.id);
+                              return next;
+                            });
+                          } else {
+                            setExpandedBlockIds((prev) => {
+                              const next = new Set(prev);
+                              for (const b of activeBlocks) next.add(b.id);
+                              return next;
+                            });
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-[#DFD5CA] bg-white text-[11px] font-medium text-[#5E5751] hover:text-[#34312F] hover:border-[#C5B8AC] cursor-pointer"
+                      >
+                        {allExpanded ? (
+                          <>
+                            <FoldVertical className="w-3 h-3" />
+                            Collapse all
+                          </>
+                        ) : (
+                          <>
+                            <UnfoldVertical className="w-3 h-3" />
+                            Expand all
+                          </>
+                        )}
+                      </button>
                     </div>
                   )}
+
+                  {activeBlocks.length === 0 ? (
+                    <div className="bg-white border border-dashed border-[#DFD5CA] rounded-2xl p-8 text-center text-xs text-[#7B736C]">
+                      No sections in Variation {effectiveVariant} yet. Click “Add Section” below to start building.
+                    </div>
+                  ) : (
+                    activeBlocks.map((block, idx) => (
+                      <LandingPageBlockEditor
+                        key={block.id}
+                        block={block}
+                        index={idx}
+                        total={activeBlocks.length}
+                        mediaItems={mediaItems}
+                        products={products}
+                        affiliateLinks={affiliateLinks}
+                        expanded={expandedBlockIds.has(block.id)}
+                        isSelected={selectedBlockId === block.id}
+                        isDragging={dragBlockIndex === idx}
+                        isDragOver={dragOverIndex === idx && dragBlockIndex !== null && dragBlockIndex !== idx}
+                        onToggleExpand={() => {
+                          setExpandedBlockIds((prev) => {
+                            const next = new Set(prev);
+                            const opening = !next.has(block.id);
+                            if (opening) {
+                              next.add(block.id);
+                              scrollPreviewToBlock(block.id);
+                            } else {
+                              next.delete(block.id);
+                            }
+                            return next;
+                          });
+                        }}
+                        onSelect={() => {
+                          setSelectedBlockId(block.id);
+                        }}
+                        onDragStart={(e) => {
+                          setDragBlockIndex(idx);
+                          e.dataTransfer.effectAllowed = 'move';
+                          e.dataTransfer.setData('text/plain', String(idx));
+                        }}
+                        onDragOver={(e) => {
+                          if (dragBlockIndex === null) return;
+                          e.preventDefault();
+                          e.dataTransfer.dropEffect = 'move';
+                          if (dragOverIndex !== idx) setDragOverIndex(idx);
+                        }}
+                        onDragLeave={() => {
+                          if (dragOverIndex === idx) setDragOverIndex(null);
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          const rawFrom = e.dataTransfer.getData('text/plain');
+                          const from = dragBlockIndex ?? (rawFrom ? Number.parseInt(rawFrom, 10) : -1);
+                          if (Number.isInteger(from) && from >= 0 && from !== idx) {
+                            reorderBlock(from, idx);
+                          }
+                          setDragBlockIndex(null);
+                          setDragOverIndex(null);
+                        }}
+                        onDragEnd={() => {
+                          setDragBlockIndex(null);
+                          setDragOverIndex(null);
+                        }}
+                        onChange={(next) => updateBlock(block.id, next)}
+                        onMove={(dir) => moveBlock(idx, dir)}
+                        onDuplicate={() => duplicateBlock(idx)}
+                        onDelete={() => removeBlock(block.id)}
+                        onMediaUploaded={onRefreshGlobal}
+                      />
+                    ))
+                  )}
+
+                  <div className="relative">
+                    <button
+                      type="button"
+                      disabled={activeBlocks.length >= MAX_LANDING_BLOCKS}
+                      onClick={() => setAddBlockOpen((v) => !v)}
+                      className="w-full py-3 rounded-2xl border-2 border-dashed border-[#D8CBBF] bg-[#FCF9F6] hover:border-[#A56572] hover:bg-[#FAF0F2] text-xs font-semibold text-[#5E5751] hover:text-[#7A3F4B] inline-flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-40"
+                    >
+                      <Plus className="w-4 h-4" />
+                      Add Section to {isEditingB ? 'Variation B' : 'Variation A'} ({activeBlocks.length}/{MAX_LANDING_BLOCKS})
+                    </button>
+                    {addBlockOpen && (
+                      <div className="mt-2 bg-white border border-[#EAE1D8] rounded-2xl p-3 grid grid-cols-1 sm:grid-cols-2 gap-2 shadow-sm">
+                        {(Object.keys(BLOCK_META) as LandingBlockType[]).map((type) => {
+                          const meta = BLOCK_META[type];
+                          const BIcon = meta.icon;
+                          return (
+                            <button
+                              key={type}
+                              type="button"
+                              onClick={() => addBlock(type)}
+                              className="flex items-start gap-2.5 px-3 py-2.5 rounded-xl border border-[#EAE1D8] hover:border-[#A56572] hover:bg-[#FAF0F2] text-left transition-colors cursor-pointer"
+                            >
+                              <span className="w-7 h-7 rounded-lg bg-[#F4E8E5] text-[#A56572] flex items-center justify-center shrink-0 mt-0.5">
+                                <BIcon className="w-3.5 h-3.5" />
+                              </span>
+                              <div className="min-w-0">
+                                <div className="text-xs font-semibold text-[#34312F] truncate">
+                                  {meta.label}
+                                </div>
+                                <div className="text-[11px] text-[#7B736C] leading-snug line-clamp-1">
+                                  {meta.description}
+                                </div>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </div>
-            )}
+              );
+            })()}
 
             {/* DESIGN & THEME TAB */}
             {editorTab === 'design' && (
@@ -898,6 +1339,55 @@ export function AdminLandingPagesView({
             {/* SETTINGS & URL TAB */}
             {editorTab === 'settings' && (
               <div className="bg-white border border-[#EAE1D8] rounded-2xl p-5 space-y-4">
+                {!isNew && (() => {
+                  const m = getPageTotalMetrics(activeAbStat);
+                  const latestLog = latestActivityBySlug[editing.slug];
+                  const lastTs = Math.max(
+                    extractTimestampMillis(latestLog?.createdAt),
+                    extractTimestampMillis(activeAbStat?.updatedAt),
+                    extractTimestampMillis(editing.updatedAt)
+                  );
+                  return (
+                    <div className="grid grid-cols-3 gap-3 p-3.5 rounded-xl bg-[#FAF7F4] border border-[#EAE1D8]">
+                      <div>
+                        <div className="text-[10px] uppercase tracking-wider text-[#7B736C] font-medium flex items-center gap-1">
+                          <Eye className="w-3 h-3" />
+                          Views
+                        </div>
+                        <div className="font-serif text-2xl font-semibold text-[#34312F] mt-0.5 tabular-nums">
+                          {m.views.toLocaleString()}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] uppercase tracking-wider text-[#7B736C] font-medium flex items-center gap-1">
+                          <MousePointerClick className="w-3 h-3" />
+                          Clicks
+                        </div>
+                        <div className="font-serif text-2xl font-semibold text-[#A56572] mt-0.5 tabular-nums">
+                          {m.clicks.toLocaleString()}
+                        </div>
+                        {m.views > 0 && (
+                          <div className="text-[10px] text-[#6E665F] tabular-nums">
+                            {m.ctr.toFixed(1)}% CTR
+                          </div>
+                        )}
+                      </div>
+                      <div>
+                        <div className="text-[10px] uppercase tracking-wider text-[#7B736C] font-medium flex items-center gap-1">
+                          <Activity className="w-3 h-3" />
+                          Activity
+                        </div>
+                        <div className="text-xs font-semibold text-[#34312F] mt-1.5">
+                          {lastTs > 0 ? formatRelativeActivity(lastTs) : '—'}
+                        </div>
+                        <div className="text-[10px] text-[#6E665F] truncate capitalize">
+                          {latestLog?.action || 'Saved'}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
+
                 <div className="p-3.5 rounded-xl bg-[#FAF7F4] border border-[#EAE1D8] space-y-2">
                   <div className="flex items-center gap-2 text-xs font-semibold text-[#34312F]">
                     <Lock className="w-3.5 h-3.5 text-[#A56572]" />
@@ -1088,7 +1578,7 @@ export function AdminLandingPagesView({
                       <div className="inline-flex items-center gap-0.5 p-0.5 rounded-full border border-[#DFD5CA] bg-white">
                         <button
                           type="button"
-                          onClick={() => setActiveVariant('A')}
+                          onClick={() => switchActiveVariant('A')}
                           className={`px-2 py-0.5 rounded-full text-[10px] font-semibold cursor-pointer ${
                             effectiveVariant === 'A'
                               ? 'bg-[#34312F] text-white'
@@ -1099,7 +1589,7 @@ export function AdminLandingPagesView({
                         </button>
                         <button
                           type="button"
-                          onClick={() => setActiveVariant('B')}
+                          onClick={() => switchActiveVariant('B')}
                           className={`px-2 py-0.5 rounded-full text-[10px] font-semibold cursor-pointer ${
                             effectiveVariant === 'B'
                               ? 'bg-[#A56572] text-white'
@@ -1132,10 +1622,11 @@ export function AdminLandingPagesView({
                         Heatmap{heatmapVisible ? ` (${previewHeatmapClicks.length})` : ''}
                       </button>
                     )}
-                    <div className="inline-flex items-center gap-1 p-0.5 rounded-full border border-[#DFD5CA] bg-white">
+                    <div className="inline-flex items-center gap-0.5 p-0.5 rounded-full border border-[#DFD5CA] bg-white">
                       <button
                         type="button"
                         onClick={() => setPreviewDevice('desktop')}
+                        title="Desktop preview"
                         aria-label="Desktop preview"
                         className={`p-1.5 rounded-full cursor-pointer ${
                           previewDevice === 'desktop'
@@ -1147,7 +1638,21 @@ export function AdminLandingPagesView({
                       </button>
                       <button
                         type="button"
+                        onClick={() => setPreviewDevice('tablet')}
+                        title="Tablet preview (768px)"
+                        aria-label="Tablet preview"
+                        className={`p-1.5 rounded-full cursor-pointer ${
+                          previewDevice === 'tablet'
+                            ? 'bg-[#34312F] text-white'
+                            : 'text-[#7B736C] hover:text-[#34312F]'
+                        }`}
+                      >
+                        <Tablet className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => setPreviewDevice('mobile')}
+                        title="Mobile preview (375px)"
                         aria-label="Mobile preview"
                         className={`p-1.5 rounded-full cursor-pointer ${
                           previewDevice === 'mobile'
@@ -1161,10 +1666,17 @@ export function AdminLandingPagesView({
                   </div>
                 </div>
 
-                <div className="p-3 bg-[#EFEAE4] flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain scroll-smooth touch-pan-y [-webkit-overflow-scrolling:touch] will-change-scroll">
+                <div
+                  ref={previewScrollRef}
+                  className="p-3 bg-[#EFEAE4] flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain scroll-smooth touch-pan-y [-webkit-overflow-scrolling:touch] will-change-scroll"
+                >
                   <div
                     className={`w-full mx-auto h-fit transition-[max-width] overflow-hidden rounded-xl shadow-md border border-black/10 touch-pan-y ${
-                      previewDevice === 'mobile' ? 'max-w-[375px]' : 'max-w-full'
+                      previewDevice === 'mobile'
+                        ? 'max-w-[375px]'
+                        : previewDevice === 'tablet'
+                          ? 'max-w-[768px]'
+                          : 'max-w-full'
                     }`}
                   >
                     <LandingPageRenderer
@@ -1188,6 +1700,20 @@ export function AdminLandingPagesView({
             </div>
           )}
         </div>
+
+        <ConfirmDialog
+          open={pendingLeaveEditor}
+          title="Discard unsaved changes?"
+          description="You have unsaved edits on this landing page. If you leave now, your latest changes will be lost."
+          confirmLabel="Discard & Leave"
+          cancelLabel="Keep Editing"
+          destructive
+          onConfirm={() => {
+            setPendingLeaveEditor(false);
+            setEditing(null);
+          }}
+          onCancel={() => setPendingLeaveEditor(false)}
+        />
       </div>
     );
   }
@@ -1216,8 +1742,8 @@ export function AdminLandingPagesView({
         </button>
       </div>
 
-      {/* Isolation notice + KPI summary */}
-      <div className="grid grid-cols-1 sm:grid-cols-4 gap-3.5">
+      {/* Isolation notice + View / Click / Activity KPI summary */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
         <div className="bg-white border border-[#EAE1D8] rounded-2xl p-4">
           <div className="text-[11px] uppercase tracking-wider text-[#7B736C] font-medium">
             Total Pages
@@ -1225,28 +1751,44 @@ export function AdminLandingPagesView({
           <div className="font-serif text-3xl font-semibold text-[#34312F] mt-1 tabular-nums">
             {stats.total}
           </div>
-        </div>
-        <div className="bg-white border border-[#EAE1D8] rounded-2xl p-4">
-          <div className="text-[11px] uppercase tracking-wider text-[#7B736C] font-medium">
-            Live & Shareable
-          </div>
-          <div className="font-serif text-3xl font-semibold text-[#2D5F36] mt-1 tabular-nums">
-            {stats.published}
+          <div className="text-[11px] text-[#6E665F] mt-1 tabular-nums">
+            {stats.published} live · {stats.drafts} draft{stats.drafts === 1 ? '' : 's'}
           </div>
         </div>
         <div className="bg-white border border-[#EAE1D8] rounded-2xl p-4">
-          <div className="text-[11px] uppercase tracking-wider text-[#7B736C] font-medium">
-            Drafts
+          <div className="text-[11px] uppercase tracking-wider text-[#7B736C] font-medium flex items-center gap-1.5">
+            <Eye className="w-3.5 h-3.5 text-[#7B736C]" />
+            Total Views
           </div>
-          <div className="font-serif text-3xl font-semibold text-[#6B4F1D] mt-1 tabular-nums">
-            {stats.drafts}
+          <div className="font-serif text-3xl font-semibold text-[#34312F] mt-1 tabular-nums">
+            {stats.totalViews.toLocaleString()}
+          </div>
+          <div className="text-[11px] text-[#6E665F] mt-1">
+            Visitor sessions across live pages
           </div>
         </div>
-        <div className="bg-[#FAF0F2] border border-[#EBCFD6] rounded-2xl p-4 flex items-start gap-2.5">
-          <Lock className="w-4 h-4 text-[#A56572] shrink-0 mt-0.5" />
-          <div className="text-xs text-[#6E4450] leading-relaxed">
-            <span className="font-semibold block">Direct-Link Only</span>
-            Not shown in nav, listings, search, or Google sitemap.
+        <div className="bg-white border border-[#EAE1D8] rounded-2xl p-4">
+          <div className="text-[11px] uppercase tracking-wider text-[#7B736C] font-medium flex items-center gap-1.5">
+            <MousePointerClick className="w-3.5 h-3.5 text-[#A56572]" />
+            Total Clicks
+          </div>
+          <div className="font-serif text-3xl font-semibold text-[#A56572] mt-1 tabular-nums">
+            {stats.totalClicks.toLocaleString()}
+          </div>
+          <div className="text-[11px] text-[#6E665F] mt-1 tabular-nums">
+            {stats.totalViews > 0 ? `${stats.avgCtr.toFixed(1)}% avg CTR` : 'CTA & affiliate button clicks'}
+          </div>
+        </div>
+        <div className="bg-white border border-[#EAE1D8] rounded-2xl p-4">
+          <div className="text-[11px] uppercase tracking-wider text-[#7B736C] font-medium flex items-center gap-1.5">
+            <Activity className="w-3.5 h-3.5 text-[#2D5F36]" />
+            Activity
+          </div>
+          <div className="font-serif text-3xl font-semibold text-[#34312F] mt-1 tabular-nums">
+            {activityLogs.length}
+          </div>
+          <div className="text-[11px] text-[#6E665F] mt-1">
+            {stats.latestActivityAt ? `Last: ${formatRelativeActivity(stats.latestActivityAt)}` : 'No recent edits yet'}
           </div>
         </div>
       </div>
@@ -1385,16 +1927,62 @@ export function AdminLandingPagesView({
                       <span className="text-[11px] text-[#7B736C]">
                         {page.hideSiteChrome ? 'Standalone layout' : 'Includes site header/footer'}
                       </span>
-                      {page.abTest && abStatsMap[page.slug] && (() => {
-                        const m = computeAbTestMetrics(abStatsMap[page.slug]);
-                        if (m.totalViews === 0) return null;
-                        return (
-                          <span className="text-[11px] font-medium text-[#34312F] tabular-nums">
-                            A: {formatPercent(m.cvrA)} ({m.viewsA}) · B: {formatPercent(m.cvrB)} ({m.viewsB})
-                          </span>
-                        );
-                      })()}
                     </div>
+
+                    {/* Per-Page View, Click & Activity Strip */}
+                    {(() => {
+                      const pageMetrics = getPageTotalMetrics(abStatsMap[page.slug]);
+                      const latestLog = latestActivityBySlug[page.slug];
+                      const logMs = extractTimestampMillis(latestLog?.createdAt);
+                      const statMs = extractTimestampMillis(abStatsMap[page.slug]?.updatedAt);
+                      const pageMs = extractTimestampMillis(page.updatedAt);
+                      const latestMs = Math.max(logMs, statMs, pageMs);
+                      const activityLabel =
+                        statMs >= logMs && statMs >= pageMs && statMs > 0
+                          ? `Visitor ${formatRelativeActivity(statMs)}`
+                          : latestLog
+                          ? `${latestLog.action.replace(/^./, (c) => c.toUpperCase())} · ${formatRelativeActivity(logMs)}`
+                          : latestMs > 0
+                          ? `Updated ${formatRelativeActivity(latestMs)}`
+                          : 'No activity yet';
+
+                      return (
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-1.5 text-[11px] text-[#5E5751]">
+                          <span className="inline-flex items-center gap-1 tabular-nums">
+                            <Eye className="w-3.5 h-3.5 text-[#7B736C]" />
+                            <strong className="font-semibold text-[#34312F]">
+                              {pageMetrics.views.toLocaleString()}
+                            </strong>{' '}
+                            view{pageMetrics.views === 1 ? '' : 's'}
+                          </span>
+                          <span className="inline-flex items-center gap-1 tabular-nums">
+                            <MousePointerClick className="w-3.5 h-3.5 text-[#A56572]" />
+                            <strong className="font-semibold text-[#34312F]">
+                              {pageMetrics.clicks.toLocaleString()}
+                            </strong>{' '}
+                            click{pageMetrics.clicks === 1 ? '' : 's'}
+                            {pageMetrics.views > 0 && (
+                              <span className="text-[#7B736C]">
+                                ({pageMetrics.ctr.toFixed(1)}% CTR)
+                              </span>
+                            )}
+                          </span>
+                          <span className="inline-flex items-center gap-1 text-[#6E665F] min-w-0 truncate max-w-[260px]">
+                            <Activity className="w-3.5 h-3.5 text-[#2D5F36] shrink-0" />
+                            <span className="truncate">{activityLabel}</span>
+                          </span>
+                          {page.abTest && abStatsMap[page.slug] && (() => {
+                            const m = computeAbTestMetrics(abStatsMap[page.slug]);
+                            if (m.totalViews === 0) return null;
+                            return (
+                              <span className="text-[#7A3F4B] font-medium tabular-nums">
+                                A {formatPercent(m.cvrA)} · B {formatPercent(m.cvrB)}
+                              </span>
+                            );
+                          })()}
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
 
@@ -1475,6 +2063,73 @@ export function AdminLandingPagesView({
           })}
         </div>
       )}
+
+      {/* Recent Landing Page Activity Feed */}
+      <div className="bg-white border border-[#EAE1D8] rounded-2xl overflow-hidden">
+        <div className="px-5 py-3.5 border-b border-[#EAE1D8] flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Activity className="w-4 h-4 text-[#A56572]" />
+            <h2 className="font-serif text-lg font-semibold text-[#34312F]">
+              Recent Activity
+            </h2>
+            <span className="text-[11px] text-[#7B736C] tabular-nums">
+              ({activityLogs.length})
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            {activityLogs.length > 6 && (
+              <button
+                type="button"
+                onClick={() => setShowAllActivity((v) => !v)}
+                className="text-[11px] font-medium text-[#7A3F4B] hover:text-[#34312F] cursor-pointer"
+              >
+                {showAllActivity ? 'Show less' : `Show all (${activityLogs.length})`}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => void loadPages()}
+              disabled={loading}
+              aria-label="Refresh landing page metrics and activity"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-[#DFD5CA] bg-white text-[11px] font-medium text-[#5E5751] hover:text-[#34312F] disabled:opacity-40 cursor-pointer"
+            >
+              <RefreshCw className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} />
+              Refresh
+            </button>
+          </div>
+        </div>
+
+        {activityLogs.length === 0 ? (
+          <div className="px-5 py-8 text-center text-xs text-[#7B736C]">
+            No landing page activity recorded yet. Edits, publishes, resets, and deletions appear here automatically.
+          </div>
+        ) : (
+          <div className="divide-y divide-[#F0E8E0]">
+            {(showAllActivity ? activityLogs : activityLogs.slice(0, 6)).map((entry) => (
+              <div
+                key={entry.id}
+                className="px-5 py-3 flex flex-wrap items-center justify-between gap-2 text-xs hover:bg-[#FCF9F6] transition-colors"
+              >
+                <div className="min-w-0 flex items-center gap-2.5">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#A56572] shrink-0" />
+                  <span className="font-medium text-[#34312F] capitalize">
+                    {entry.action}
+                  </span>
+                  {entry.targetTitle && (
+                    <span className="text-[#6E665F] truncate max-w-[360px]">
+                      {entry.targetTitle}
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-3 text-[11px] text-[#7B736C] shrink-0">
+                  <span className="truncate max-w-[160px]">{entry.actorName}</span>
+                  <span className="tabular-nums">{formatRelativeActivity(entry.createdAt)}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
 
       <ConfirmDialog
         open={Boolean(pendingDelete)}

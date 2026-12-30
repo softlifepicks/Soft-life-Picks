@@ -1146,6 +1146,113 @@ async function fetchEnabledPublicSiteTags(): Promise<FirestoreDocument[]> {
   }
 }
 
+function decodeFirestoreField(field: FirestoreField | undefined): unknown {
+  if (!field) return undefined;
+  if ('stringValue' in field) return field.stringValue;
+  if ('booleanValue' in field) return field.booleanValue;
+  if ('integerValue' in field) {
+    const n = Number(field.integerValue);
+    return Number.isFinite(n) ? n : 0;
+  }
+  if ('doubleValue' in field) return field.doubleValue;
+  if ('arrayValue' in field) {
+    return (field.arrayValue?.values || []).map((v) => decodeFirestoreField(v));
+  }
+  if ('mapValue' in field) {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(field.mapValue?.fields || {})) {
+      const decoded = decodeFirestoreField(v);
+      if (decoded !== undefined) out[k] = decoded;
+    }
+    return out;
+  }
+  return undefined;
+}
+
+function decodeFirestoreDoc(docItem: FirestoreDocument): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(docItem.fields || {})) {
+    const decoded = decodeFirestoreField(v);
+    if (decoded !== undefined) out[k] = decoded;
+  }
+  return out;
+}
+
+function extractFirstLandingImageUrl(lp: Record<string, unknown>): string {
+  const isPreloadable = (val: unknown): val is string =>
+    typeof val === 'string' && /^(https?:\/\/|\/(?!\/))/i.test(val.trim());
+  const blocks = Array.isArray(lp.blocks) ? (lp.blocks as Array<Record<string, unknown>>) : [];
+  for (const block of blocks) {
+    if (!block || typeof block !== 'object') continue;
+    const type = block.type;
+    if (
+      (type === 'hero' || type === 'image' || type === 'cta' || type === 'text') &&
+      isPreloadable(block.imageUrl)
+    ) {
+      return block.imageUrl.trim();
+    }
+    if (type === 'product-grid' && Array.isArray(block.items)) {
+      for (const item of block.items as Array<Record<string, unknown>>) {
+        if (item && isPreloadable(item.imageUrl)) {
+          return item.imageUrl.trim();
+        }
+      }
+    }
+  }
+  return '';
+}
+
+function stripHomepageHeroPreload(html: string): string {
+  return html.replace(
+    /<link\s+rel="preload"[^>]*hero_softlife_flatlay[^>]*\/?>\s*/i,
+    ''
+  );
+}
+
+let lightSiteTagsCache: { expiresAt: number; siteTags: FirestoreDocument[] } | null = null;
+async function getCachedSiteTagsLight(): Promise<FirestoreDocument[]> {
+  const now = Date.now();
+  if (lightSiteTagsCache && lightSiteTagsCache.expiresAt > now) {
+    return lightSiteTagsCache.siteTags;
+  }
+  const siteTags = await fetchEnabledPublicSiteTags();
+  lightSiteTagsCache = { expiresAt: now + 60_000, siteTags };
+  return siteTags;
+}
+
+const landingPageSsrCache = new Map<
+  string,
+  { expiresAt: number; data: Record<string, unknown> | null }
+>();
+async function getCachedPublishedLandingPage(
+  rawSlug: string
+): Promise<Record<string, unknown> | null> {
+  const slug = rawSlug.trim().toLowerCase();
+  if (!slug || slug.length > 160 || !/^[a-z0-9-]+$/.test(slug)) return null;
+  const now = Date.now();
+  const cached = landingPageSsrCache.get(slug);
+  if (cached && cached.expiresAt > now) {
+    return cached.data;
+  }
+  const docItem = await fetchPublicFirestoreDoc('landingPages', slug);
+  let decoded: Record<string, unknown> | null = null;
+  if (docItem?.fields) {
+    const candidate = decodeFirestoreDoc(docItem);
+    if (candidate.status === 'published') {
+      decoded = candidate;
+    }
+  }
+  if (landingPageSsrCache.size >= 100) {
+    const firstKey = landingPageSsrCache.keys().next().value;
+    if (firstKey) landingPageSsrCache.delete(firstKey);
+  }
+  landingPageSsrCache.set(slug, {
+    expiresAt: now + (decoded ? 60_000 : 15_000),
+    data: decoded,
+  });
+  return decoded;
+}
+
 function buildSafeSsrSiteTagsHtml(docs: FirestoreDocument[]): string {
   const parts: string[] = [];
   const ga4OrAdsIds: string[] = [];
@@ -5352,7 +5459,7 @@ async function startServer() {
           cleanPath === '/lp' ||
           cleanPath.startsWith('/lp/')
         ) {
-          let robotsHtml = htmlTemplate
+          let robotsHtml = stripHomepageHeroPreload(htmlTemplate)
             .replace(
               /<meta\s+name="robots"[^>]*>/i,
               '<meta name="robots" content="noindex, nofollow" />'
@@ -5361,12 +5468,86 @@ async function startServer() {
               /<!--canonical-placeholder-->|<link\s+rel="canonical"[^>]*>/i,
               `<link rel="canonical" href="${escapeHtmlAttr(`${baseUrl}${cleanPath}`)}" />`
             );
-          // Inject verified site tags (GA4, GTM, Meta Pixel) on public /search and /lp/ routes, never /admin
+
+          const isLandingRoute = cleanPath.startsWith('/lp/') && cleanPath.length > 4;
+          const lpSlug = isLandingRoute ? cleanPath.slice(4).split('/')[0] : '';
+
           if (!cleanPath.startsWith('/admin')) {
-            const snapshotForTags = await getCachedSeoSnapshot();
-            const ssrTagsHtml = buildSafeSsrSiteTagsHtml(snapshotForTags.siteTags);
+            // Fetch only lightweight siteTags (never the 7-query full-site SEO snapshot!)
+            // and, for /lp/:slug, fetch the single landing page doc in parallel.
+            const [siteTags, lpData] = await Promise.all([
+              getCachedSiteTagsLight(),
+              lpSlug ? getCachedPublishedLandingPage(lpSlug) : Promise.resolve(null),
+            ]);
+            const extraHead: string[] = [];
+
+            if (lpData) {
+              const lpTitle = typeof lpData.title === 'string' && lpData.title.trim()
+                ? lpData.title.trim()
+                : 'SoftLifePicks';
+              const lpDesc = typeof lpData.metaDescription === 'string'
+                ? lpData.metaDescription.trim()
+                : '';
+              const rawOg = typeof lpData.ogImage === 'string' ? lpData.ogImage.trim() : '';
+              const firstImg = extractFirstLandingImageUrl(lpData);
+              const ogImg = toSafeAbsoluteUrl(rawOg || firstImg, baseUrl);
+
+              robotsHtml = robotsHtml.replace(
+                /<title>[\s\S]*?<\/title>/i,
+                `<title>${escapeHtmlAttr(lpTitle)}</title>`
+              );
+              robotsHtml = robotsHtml.replace(
+                /<meta\s+property="og:title"[^>]*>/i,
+                `<meta property="og:title" content="${escapeHtmlAttr(lpTitle)}" />`
+              );
+              robotsHtml = robotsHtml.replace(
+                /<meta\s+name="twitter:title"[^>]*>/i,
+                `<meta name="twitter:title" content="${escapeHtmlAttr(lpTitle)}" />`
+              );
+              if (lpDesc) {
+                robotsHtml = robotsHtml.replace(
+                  /<meta\s+name="description"[^>]*>/i,
+                  `<meta name="description" content="${escapeHtmlAttr(lpDesc)}" />`
+                );
+                robotsHtml = robotsHtml.replace(
+                  /<meta\s+property="og:description"[^>]*>/i,
+                  `<meta property="og:description" content="${escapeHtmlAttr(lpDesc)}" />`
+                );
+                robotsHtml = robotsHtml.replace(
+                  /<meta\s+name="twitter:description"[^>]*>/i,
+                  `<meta name="twitter:description" content="${escapeHtmlAttr(lpDesc)}" />`
+                );
+              }
+              if (ogImg) {
+                robotsHtml = robotsHtml.replace(
+                  /<meta\s+property="og:image"[^>]*>/i,
+                  `<meta property="og:image" content="${escapeHtmlAttr(ogImg)}" />`
+                );
+                robotsHtml = robotsHtml.replace(
+                  /<meta\s+name="twitter:image"[^>]*>/i,
+                  `<meta name="twitter:image" content="${escapeHtmlAttr(ogImg)}" />`
+                );
+              }
+              if (firstImg) {
+                extraHead.push(
+                  `<link rel="preload" as="image" fetchpriority="high" href="${escapeHtmlAttr(firstImg)}" />`
+                );
+              }
+              const safeLpJson = JSON.stringify(lpData).replace(/</g, '\\u003c');
+              extraHead.push(
+                `<script id="__slp_lp_data__" type="application/json">${safeLpJson}</script>`
+              );
+            }
+
+            const ssrTagsHtml = buildSafeSsrSiteTagsHtml(siteTags);
             if (ssrTagsHtml) {
-              robotsHtml = robotsHtml.replace('</head>', `    ${ssrTagsHtml}\n  </head>`);
+              extraHead.push(ssrTagsHtml);
+            }
+            if (extraHead.length > 0) {
+              robotsHtml = robotsHtml.replace(
+                '</head>',
+                `    ${extraHead.join('\n    ')}\n  </head>`
+              );
             }
           }
           res.setHeader('Cache-Control', 'no-cache').type('text/html').send(robotsHtml);

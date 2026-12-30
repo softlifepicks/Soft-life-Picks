@@ -329,6 +329,8 @@ function sanitizeBlocks(blocks: LandingPageBlock[]): LandingPageBlock[] {
           id,
           heading: (block.heading || '').slice(0, 200),
           body: (block.body || '').slice(0, 4000),
+          imageUrl: sanitizeLandingUrl(block.imageUrl),
+          imageAlt: (block.imageAlt || '').slice(0, 240),
         };
       case 'article-body':
         return {
@@ -382,6 +384,8 @@ function sanitizeBlocks(blocks: LandingPageBlock[]): LandingPageBlock[] {
             id: (item.id || makeBlockId('fi')).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64),
             title: (item.title || '').slice(0, 120),
             description: (item.description || '').slice(0, 400),
+            imageUrl: sanitizeLandingUrl(item.imageUrl),
+            imageAlt: (item.imageAlt || '').slice(0, 200),
           })),
         };
       case 'testimonial':
@@ -411,6 +415,12 @@ function sanitizeBlocks(blocks: LandingPageBlock[]): LandingPageBlock[] {
           style: block.style === 'dark' || block.style === 'soft' ? block.style : 'accent',
           heading: (block.heading || '').slice(0, 200),
           body: (block.body || '').slice(0, 600),
+          imageUrl: sanitizeLandingUrl(block.imageUrl),
+          imageAlt: (block.imageAlt || '').slice(0, 240),
+          imageLayout: block.imageLayout === 'background' ? 'background' : 'top',
+          ...(typeof block.fullWidthButton === 'boolean'
+            ? { fullWidthButton: block.fullWidthButton }
+            : {}),
           button: {
             text: (block.button?.text || 'Shop Now').slice(0, 80),
             url: sanitizeLandingUrl(block.button?.url),
@@ -596,6 +606,85 @@ function normalizeLandingDoc(docId: string, data: Partial<LandingPage>): Landing
   };
 }
 
+const LP_CACHE_PREFIX = 'slp_lp_page_v1_';
+const LP_CACHE_MAX_AGE_MS = 2 * 60 * 1000;
+const landingPageMemoryCache = new Map<string, { ts: number; page: LandingPage }>();
+
+export function clearLandingPageCache(rawSlug?: string): void {
+  if (!rawSlug) {
+    landingPageMemoryCache.clear();
+    return;
+  }
+  const slug = normalizeLandingSlug(rawSlug);
+  if (!slug) return;
+  landingPageMemoryCache.delete(slug);
+  if (typeof window !== 'undefined') {
+    try {
+      window.sessionStorage.removeItem(`${LP_CACHE_PREFIX}${slug}`);
+    } catch {
+      // Ignore storage errors
+    }
+  }
+}
+
+export function writeLandingPageCache(page: LandingPage): void {
+  if (page.status !== 'published') return;
+  const slug = normalizeLandingSlug(page.slug);
+  if (!slug) return;
+  const entry = { ts: Date.now(), page };
+  landingPageMemoryCache.set(slug, entry);
+  if (typeof window !== 'undefined') {
+    try {
+      window.sessionStorage.setItem(`${LP_CACHE_PREFIX}${slug}`, JSON.stringify(entry));
+    } catch {
+      // Ignore quota / private mode errors
+    }
+  }
+}
+
+export function readCachedLandingPage(rawSlug: string): LandingPage | null {
+  const slug = normalizeLandingSlug(rawSlug);
+  if (!isValidLandingSlug(slug)) return null;
+  const mem = landingPageMemoryCache.get(slug);
+  if (mem && Date.now() - mem.ts <= LP_CACHE_MAX_AGE_MS) {
+    return mem.page;
+  }
+  if (typeof window !== 'undefined') {
+    try {
+      const raw = window.sessionStorage.getItem(`${LP_CACHE_PREFIX}${slug}`);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as { ts?: number; page?: Partial<LandingPage> };
+      if (!parsed || typeof parsed.ts !== 'number' || !parsed.page) return null;
+      if (Date.now() - parsed.ts > LP_CACHE_MAX_AGE_MS) return null;
+      const normalized = normalizeLandingDoc(slug, parsed.page);
+      landingPageMemoryCache.set(slug, { ts: parsed.ts, page: normalized });
+      return normalized;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+export function readSsrInjectedLandingPage(rawSlug: string): LandingPage | null {
+  if (typeof document === 'undefined') return null;
+  const slug = normalizeLandingSlug(rawSlug);
+  if (!isValidLandingSlug(slug)) return null;
+  try {
+    const el = document.getElementById('__slp_lp_data__');
+    if (!el || !el.textContent) return null;
+    const raw = JSON.parse(el.textContent) as Partial<LandingPage>;
+    if (!raw || typeof raw !== 'object') return null;
+    const docSlug = normalizeLandingSlug(raw.slug || raw.id || '');
+    if (docSlug !== slug || raw.status !== 'published') return null;
+    const normalized = normalizeLandingDoc(slug, raw);
+    writeLandingPageCache(normalized);
+    return normalized;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Single-document lookup by exact slug.
  * Public visitors can only fetch published pages; admins/editors can also preview drafts.
@@ -606,7 +695,11 @@ export async function fetchLandingPageBySlug(rawSlug: string): Promise<LandingPa
   try {
     const snap = await getDoc(doc(db, 'landingPages', slug));
     if (!snap.exists()) return null;
-    return normalizeLandingDoc(snap.id, snap.data() as Partial<LandingPage>);
+    const normalized = normalizeLandingDoc(snap.id, snap.data() as Partial<LandingPage>);
+    if (normalized.status === 'published') {
+      writeLandingPageCache(normalized);
+    }
+    return normalized;
   } catch (err) {
     // Draft or missing pages return permission-denied / not-found for public visitors;
     // return null so the visitor sees a clean unavailable page without leaking state.
@@ -728,11 +821,17 @@ export async function saveLandingPage(
       await logActivity('updated landing page', 'landing-page', `${title} (/lp/${cleanSlug})`);
     }
 
-    return {
+    const savedPage: LandingPage = {
       ...basePayload,
       createdAt: page.createdAt,
       updatedAt: new Date().toISOString(),
     };
+    if (normalizedOldSlug) clearLandingPageCache(normalizedOldSlug);
+    clearLandingPageCache(cleanSlug);
+    if (savedPage.status === 'published') {
+      writeLandingPageCache(savedPage);
+    }
+    return savedPage;
   } catch (error) {
     handleFirestoreError(
       error,
@@ -754,6 +853,7 @@ export async function toggleLandingPageStatus(
       updatedBy: uid,
       updatedAt: serverTimestamp(),
     });
+    clearLandingPageCache(page.slug);
     await logActivity(
       nextStatus === 'published' ? 'published landing page' : 'unpublished landing page',
       'landing-page',
@@ -767,6 +867,7 @@ export async function toggleLandingPageStatus(
 export async function deleteLandingPage(page: LandingPage): Promise<void> {
   try {
     await deleteDoc(doc(db, 'landingPages', page.slug));
+    clearLandingPageCache(page.slug);
     // Clean up associated anonymous A/B metrics, daily rollups, and heatmap clicks if present.
     await deleteDoc(doc(db, 'landingPageAbStats', page.slug)).catch(() => {});
     await clearLandingPageAbDailyStats(page.slug).catch(() => {});

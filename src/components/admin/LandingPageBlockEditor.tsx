@@ -539,6 +539,15 @@ export function LandingPageBlockEditor({
                   className="w-full px-3 py-2 text-xs bg-white border border-[#DFD5CA] rounded-lg focus:outline-none focus:border-[#A56572]"
                 />
               </div>
+              <LandingPageImageInput
+                label="Section Image (optional)"
+                imageUrl={block.imageUrl || ''}
+                imageAlt={block.imageAlt || ''}
+                mediaItems={mediaItems}
+                onChangeUrl={(url) => onChange({ ...block, imageUrl: url })}
+                onChangeAlt={(alt) => onChange({ ...block, imageAlt: alt })}
+                onMediaUploaded={onMediaUploaded}
+              />
             </>
           )}
 
@@ -1006,6 +1015,29 @@ export function LandingPageBlockEditor({
                       placeholder="Short description"
                       className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#DFD5CA] rounded-lg"
                     />
+                    <LandingPageImageInput
+                      label="Highlight Image (optional)"
+                      imageUrl={item.imageUrl || ''}
+                      imageAlt={item.imageAlt || ''}
+                      mediaItems={mediaItems}
+                      onChangeUrl={(url) =>
+                        onChange({
+                          ...block,
+                          items: block.items.map((i) =>
+                            i.id === item.id ? { ...i, imageUrl: url } : i
+                          ),
+                        })
+                      }
+                      onChangeAlt={(alt) =>
+                        onChange({
+                          ...block,
+                          items: block.items.map((i) =>
+                            i.id === item.id ? { ...i, imageAlt: alt } : i
+                          ),
+                        })
+                      }
+                      onMediaUploaded={onMediaUploaded}
+                    />
                   </div>
                 ))}
                 {block.items.length < 9 && (
@@ -1198,6 +1230,49 @@ export function LandingPageBlockEditor({
                   maxLength={600}
                   className="w-full px-3 py-1.5 text-xs bg-white border border-[#DFD5CA] rounded-lg"
                 />
+              </div>
+              <LandingPageImageInput
+                label="Section Image (optional)"
+                imageUrl={block.imageUrl || ''}
+                imageAlt={block.imageAlt || ''}
+                mediaItems={mediaItems}
+                onChangeUrl={(url) => onChange({ ...block, imageUrl: url })}
+                onChangeAlt={(alt) => onChange({ ...block, imageAlt: alt })}
+                onMediaUploaded={onMediaUploaded}
+              />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+                <div>
+                  <label className="block text-[11px] font-medium text-[#5E5751] mb-1">
+                    Image Display Style
+                  </label>
+                  <select
+                    value={block.imageLayout === 'background' ? 'background' : 'top'}
+                    onChange={(e) =>
+                      onChange({
+                        ...block,
+                        imageLayout: e.target.value === 'background' ? 'background' : 'top',
+                      })
+                    }
+                    className="w-full px-3 py-1.5 text-xs bg-white border border-[#DFD5CA] rounded-lg focus:outline-none focus:border-[#A56572]"
+                  >
+                    <option value="top">Card Top (above heading)</option>
+                    <option value="background">Full Background (behind text)</option>
+                  </select>
+                </div>
+                <label className="inline-flex items-center gap-2 text-xs text-[#5E5751] pb-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={
+                      block.fullWidthButton ??
+                      (Boolean(block.imageUrl) && block.imageLayout !== 'background')
+                    }
+                    onChange={(e) =>
+                      onChange({ ...block, fullWidthButton: e.target.checked })
+                    }
+                    className="accent-[#A56572]"
+                  />
+                  Full-width CTA button
+                </label>
               </div>
               <CtaFields
                 title="CTA Button"

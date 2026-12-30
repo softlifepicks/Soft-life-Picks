@@ -18,6 +18,10 @@ import {
 const ADS_CACHE_KEY = 'slp_public_ads_cache_v1';
 const ADS_CACHE_MAX_AGE_MS = 2 * 60 * 1000;
 
+function isLandingPageRoute(): boolean {
+  return typeof window !== 'undefined' && /^\/lp(\/|$)/.test(window.location.pathname);
+}
+
 interface CachedAdsPayload {
   ts: number;
   campaigns: AdCampaign[];
@@ -74,6 +78,7 @@ interface AdContextValue {
   recordImpression: (campaignId: string, placement: AdPlacementId) => void;
   recordClick: (campaignId: string, placement: AdPlacementId) => void;
   refreshAds: () => Promise<void>;
+  ensureAdsLoaded: () => void;
 }
 
 const AdContext = createContext<AdContextValue | null>(null);
@@ -82,8 +87,9 @@ export function AdProvider({ children }: { children: React.ReactNode }) {
   const initialCache = useMemo(() => readAdsCache(), []);
   const [campaigns, setCampaigns] = useState<AdCampaign[]>(initialCache?.campaigns ?? []);
   const [settings, setSettings] = useState<AdSettingsData>(initialCache?.settings ?? DEFAULT_AD_SETTINGS);
-  const [loading, setLoading] = useState(!initialCache);
+  const [loading, setLoading] = useState(!initialCache && !isLandingPageRoute());
   const [device, setDevice] = useState<Exclude<AdDeviceTargeting, 'all'>>(() => detectDeviceType());
+  const adsRequestedRef = useRef(false);
 
   // Keeps track of which campaign was assigned to each rendered slot on a page
   // so adjacent slots on the same route avoid showing the exact same ad.
@@ -114,7 +120,15 @@ export function AdProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const ensureAdsLoaded = useCallback(() => {
+    if (adsRequestedRef.current) return;
+    adsRequestedRef.current = true;
+    void refreshAds();
+  }, [refreshAds]);
+
   useEffect(() => {
+    if (isLandingPageRoute()) return;
+    adsRequestedRef.current = true;
     void refreshAds();
   }, [refreshAds]);
 
@@ -190,8 +204,9 @@ export function AdProvider({ children }: { children: React.ReactNode }) {
       recordImpression,
       recordClick,
       refreshAds: () => refreshAds({ bustCache: true }),
+      ensureAdsLoaded,
     }),
-    [campaigns, settings, device, loading, pickCampaign, recordImpression, recordClick, refreshAds]
+    [campaigns, settings, device, loading, pickCampaign, recordImpression, recordClick, refreshAds, ensureAdsLoaded]
   );
 
   return <AdContext.Provider value={value}>{children}</AdContext.Provider>;

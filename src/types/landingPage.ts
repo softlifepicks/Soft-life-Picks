@@ -43,6 +43,8 @@ export interface LandingTextBlock {
   align: 'left' | 'center';
   heading: string;
   body: string;
+  imageUrl?: string;
+  imageAlt?: string;
 }
 
 export interface LandingArticleBodyBlock {
@@ -93,6 +95,8 @@ export interface LandingFeatureItem {
   id: string;
   title: string;
   description: string;
+  imageUrl?: string;
+  imageAlt?: string;
 }
 
 export interface LandingFeaturesBlock {
@@ -132,6 +136,10 @@ export interface LandingCtaBlock {
   heading: string;
   body: string;
   button: LandingCtaButton;
+  imageUrl?: string;
+  imageAlt?: string;
+  imageLayout?: 'top' | 'background';
+  fullWidthButton?: boolean;
 }
 
 export interface LandingDividerBlock {

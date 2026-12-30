@@ -24,6 +24,10 @@ import type {
 const CATALOG_CACHE_KEY = 'slp_public_catalog_cache_v2';
 const CATALOG_CACHE_MAX_AGE_MS = 5 * 60 * 1000;
 
+function isLandingPageRoute(): boolean {
+  return typeof window !== 'undefined' && /^\/lp(\/|$)/.test(window.location.pathname);
+}
+
 function normalizeArticleCopy(article: Article): Article {
   return {
     ...article,
@@ -176,6 +180,7 @@ interface SiteDataContextValue {
   loading: boolean;
   fromFirestore: boolean;
   refreshCatalog: () => Promise<void>;
+  ensureCatalogLoaded: () => void;
 }
 
 const SiteDataContext = createContext<SiteDataContextValue | null>(null);
@@ -204,8 +209,9 @@ export function SiteDataProvider({ children }: { children: React.ReactNode }) {
   const [homepageSettings, setHomepageSettings] = useState<HomepageSettingsData>(
     initialCache?.homepageSettings ?? DEFAULT_HOMEPAGE_SETTINGS
   );
-  const [loading, setLoading] = useState(!initialCache);
+  const [loading, setLoading] = useState(!initialCache && !isLandingPageRoute());
   const [fromFirestore, setFromFirestore] = useState(initialCache?.fromFirestore ?? false);
+  const catalogRequestedRef = React.useRef(false);
 
   const refreshCatalog = useCallback(async (opts?: { silent?: boolean }) => {
     if (!opts?.silent) setLoading(true);
@@ -246,7 +252,16 @@ export function SiteDataProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const ensureCatalogLoaded = useCallback(() => {
+    if (catalogRequestedRef.current) return;
+    catalogRequestedRef.current = true;
+    void refreshCatalog({ silent: Boolean(initialCache) });
+  }, [refreshCatalog, initialCache]);
+
   useEffect(() => {
+    // Standalone /lp/ landing pages do not need the full blog/product catalog to paint.
+    if (isLandingPageRoute()) return;
+    catalogRequestedRef.current = true;
     void refreshCatalog({ silent: Boolean(initialCache) });
   }, [refreshCatalog, initialCache]);
 
@@ -264,6 +279,7 @@ export function SiteDataProvider({ children }: { children: React.ReactNode }) {
       loading,
       fromFirestore,
       refreshCatalog,
+      ensureCatalogLoaded,
     }),
     [
       categories,
@@ -278,6 +294,7 @@ export function SiteDataProvider({ children }: { children: React.ReactNode }) {
       loading,
       fromFirestore,
       refreshCatalog,
+      ensureCatalogLoaded,
     ]
   );
 

@@ -1,10 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { MouseEvent as ReactMouseEvent } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { Eye, Lock } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useSiteData } from '../context/SiteDataContext';
+import { useAds } from '../context/AdContext';
 import {
   fetchLandingPageBySlug,
+  readCachedLandingPage,
+  readSsrInjectedLandingPage,
   recordLandingPageAbConversion,
   recordLandingPageAbView,
   recordLandingPageHeatmapClick,
@@ -12,60 +16,136 @@ import {
 } from '../lib/landingPageService';
 import { buildVariantPageSnapshot } from '../lib/landingPageAbMath';
 import { LandingPageRenderer } from '../components/landing/LandingPageRenderer';
-import { PublicLayout } from '../components/PublicLayout';
 import type {
   LandingHeatmapTargetKind,
   LandingPage,
   LandingVariantKey,
 } from '../types/landingPage';
 
+const PublicLayout = lazy(() =>
+  import('../components/PublicLayout').then((m) => ({ default: m.PublicLayout }))
+);
+
+function readInitialLandingPage(slug: string): LandingPage | null {
+  return readSsrInjectedLandingPage(slug) || readCachedLandingPage(slug);
+}
+
 export function LandingPageView() {
   const { slug = '' } = useParams<{ slug: string }>();
   const [searchParams] = useSearchParams();
   const { role, authReady } = useAuth();
+  const { ensureCatalogLoaded } = useSiteData();
+  const { ensureAdsLoaded } = useAds();
   const trackWrapperRef = useRef<HTMLDivElement | null>(null);
-  const [page, setPage] = useState<LandingPage | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [assignedVariant, setAssignedVariant] = useState<LandingVariantKey>('A');
+
+  const initialPage = useMemo(() => readInitialLandingPage(slug), [slug]);
+  const [page, setPage] = useState<LandingPage | null>(initialPage);
+  const [loading, setLoading] = useState(!initialPage);
+  const [assignedVariant, setAssignedVariant] = useState<LandingVariantKey>(() => {
+    if (!initialPage) return 'A';
+    return resolveLandingVariantForVisitor(initialPage, null).variant;
+  });
   const [shouldTrackStats, setShouldTrackStats] = useState(false);
   const [shouldTrackHeatmap, setShouldTrackHeatmap] = useState(false);
+  const trackedKeyRef = useRef<string>('');
+  const retriedAsStaffRef = useRef<string>('');
 
   const isStaff = role === 'super_admin' || role === 'editor';
   const variantParam = searchParams.get('variant');
 
+  // 1) Fetch landing page IMMEDIATELY on mount without blocking on Firebase Auth.
+  // Public visitors see content instantly (from SSR payload/cache or single Firestore read).
   useEffect(() => {
     let active = true;
-    if (!authReady) return;
+    const hydrated = readInitialLandingPage(slug);
+    if (hydrated) {
+      setPage(hydrated);
+      setLoading(false);
+      // If hydrated from fresh SSR payload, skip redundant immediate network fetch.
+      const fromSsr = readSsrInjectedLandingPage(slug);
+      if (fromSsr) {
+        return () => {
+          active = false;
+        };
+      }
+    } else {
+      setPage(null);
+      setLoading(true);
+    }
+
+    fetchLandingPageBySlug(slug)
+      .then((result) => {
+        if (!active) return;
+        setPage(result);
+        setLoading(false);
+      })
+      .catch(() => {
+        if (!active) return;
+        if (!hydrated) {
+          setPage(null);
+        }
+        setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [slug]);
+
+  // 2) Once authReady resolves, retry ONCE if initial unauthenticated read returned null
+  // and the visitor is actually a signed-in admin/editor previewing a draft.
+  useEffect(() => {
+    if (!authReady || !isStaff || loading || page) return;
+    if (retriedAsStaffRef.current === slug) return;
+    retriedAsStaffRef.current = slug;
+    let active = true;
     setLoading(true);
     fetchLandingPageBySlug(slug)
       .then((result) => {
         if (!active) return;
         setPage(result);
-        if (result) {
-          // Only allow explicit ?variant=A|B override when viewing as staff OR previewing.
-          const resolved = resolveLandingVariantForVisitor(
-            result,
-            isStaff ? variantParam : null
-          );
-          setAssignedVariant(resolved.variant);
-          const canTrackLive = result.status === 'published' && !isStaff && !variantParam;
-          setShouldTrackStats(canTrackLive);
-          setShouldTrackHeatmap(canTrackLive && resolved.shouldTrack);
-          if (canTrackLive) {
-            void recordLandingPageAbView(result.slug, resolved.variant);
-          }
-        }
         setLoading(false);
       })
       .catch(() => {
         if (!active) return;
-        setPage(null);
         setLoading(false);
       });
     return () => {
       active = false;
     };
-  }, [slug, authReady, isStaff, variantParam]);
+  }, [authReady, isStaff, loading, page, slug]);
+
+  // 3) Resolve A/B variant and fire non-blocking tracking once auth state is known
+  // so staff visits never pollute public campaign metrics.
+  useEffect(() => {
+    if (!page) return;
+    const resolved = resolveLandingVariantForVisitor(
+      page,
+      authReady && isStaff ? variantParam : null
+    );
+    setAssignedVariant(resolved.variant);
+
+    if (!authReady) return;
+    const canTrackLive = page.status === 'published' && !isStaff && !variantParam;
+    setShouldTrackStats(canTrackLive);
+    setShouldTrackHeatmap(canTrackLive && resolved.shouldTrack);
+
+    if (canTrackLive) {
+      const trackKey = `${page.slug}:${resolved.variant}`;
+      if (trackedKeyRef.current !== trackKey) {
+        trackedKeyRef.current = trackKey;
+        void recordLandingPageAbView(page.slug, resolved.variant);
+      }
+    }
+  }, [page, authReady, isStaff, variantParam]);
+
+  // 4) Load main site catalog/ads only when this landing page explicitly enables site chrome.
+  useEffect(() => {
+    if (page && !page.hideSiteChrome) {
+      ensureCatalogLoaded();
+      ensureAdsLoaded();
+    }
+  }, [page, ensureCatalogLoaded, ensureAdsLoaded]);
 
   const effectivePage = useMemo(() => {
     if (!page) return null;
@@ -277,18 +357,30 @@ export function LandingPageView() {
           />
         </div>
       ) : (
-        <PublicLayout>
-          <div
-            ref={trackWrapperRef}
-            onClickCapture={handleHeatmapClickCapture}
-          >
-            <LandingPageRenderer
-              page={effectivePage}
-              variantTag={page.abTest?.enabled ? assignedVariant : undefined}
-              onConversionClick={handleConversionClick}
-            />
-          </div>
-        </PublicLayout>
+        <Suspense
+          fallback={
+            <div
+              className="min-h-screen bg-[#FAF7F4] flex items-center justify-center"
+              role="status"
+              aria-label="Loading page"
+            >
+              <div className="w-7 h-7 rounded-full border-2 border-[#E8DDD4] border-t-[#A56572] animate-spin" />
+            </div>
+          }
+        >
+          <PublicLayout>
+            <div
+              ref={trackWrapperRef}
+              onClickCapture={handleHeatmapClickCapture}
+            >
+              <LandingPageRenderer
+                page={effectivePage}
+                variantTag={page.abTest?.enabled ? assignedVariant : undefined}
+                onConversionClick={handleConversionClick}
+              />
+            </div>
+          </PublicLayout>
+        </Suspense>
       )}
     </div>
   );

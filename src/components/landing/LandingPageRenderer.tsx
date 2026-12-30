@@ -230,7 +230,11 @@ export function LandingPageRenderer({
   const cardRadius =
     theme.buttonStyle === 'square' ? 'rounded-none' : theme.buttonStyle === 'rounded' ? 'rounded-xl' : 'rounded-2xl';
 
-  const renderBlock = (block: LandingPageBlock) => {
+  const renderBlock = (block: LandingPageBlock, blockIndex: number) => {
+    const isPriorityBlock = blockIndex === 0;
+    const primaryImgProps = isPriorityBlock
+      ? { fetchPriority: 'high' as const, decoding: 'sync' as const }
+      : { loading: 'lazy' as const, decoding: 'async' as const };
     switch (block.type) {
       case 'hero': {
         const hasImage = Boolean(sanitizeLandingUrl(block.imageUrl));
@@ -252,6 +256,7 @@ export function LandingPageRenderer({
                   <img
                     src={imgSrc}
                     alt={block.imageAlt || block.headline}
+                    {...primaryImgProps}
                     className="absolute inset-0 w-full h-full object-cover"
                   />
                   <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/45 to-black/30" />
@@ -365,6 +370,7 @@ export function LandingPageRenderer({
                     <img
                       src={imgSrc}
                       alt={block.imageAlt || block.headline}
+                      {...primaryImgProps}
                       className="w-full max-h-[520px] object-cover"
                     />
                   </div>
@@ -448,6 +454,7 @@ export function LandingPageRenderer({
                   <img
                     src={imgSrc}
                     alt={block.imageAlt || block.headline}
+                    {...primaryImgProps}
                     className="w-full aspect-[4/3] object-cover"
                   />
                 </div>
@@ -457,7 +464,8 @@ export function LandingPageRenderer({
         );
       }
 
-      case 'text':
+      case 'text': {
+        const textImgSrc = sanitizeLandingUrl(block.imageUrl);
         return (
           <section
             key={block.id}
@@ -486,9 +494,23 @@ export function LandingPageRenderer({
                   {block.body}
                 </p>
               )}
+              {textImgSrc && (
+                <div
+                  className={`mt-6 overflow-hidden ${cardRadius} border`}
+                  style={{ borderColor: `${theme.textColor}14` }}
+                >
+                  <img
+                    src={textImgSrc}
+                    alt={block.imageAlt || block.heading || page.title}
+                    {...primaryImgProps}
+                    className="w-full max-h-[480px] object-cover"
+                  />
+                </div>
+              )}
             </div>
           </section>
         );
+      }
 
       case 'article-body': {
         const safeHtml = sanitizeEditorialHtml(block.content || '');
@@ -536,6 +558,7 @@ export function LandingPageRenderer({
           <img
             src={src}
             alt={block.imageAlt || block.caption || page.title}
+            {...primaryImgProps}
             className={`w-full object-cover ${
               block.width === 'full' ? 'max-h-[600px]' : `max-h-[540px] ${cardRadius}`
             }`}
@@ -663,6 +686,8 @@ export function LandingPageRenderer({
                             <img
                               src={imgSrc}
                               alt={item.imageAlt || item.title}
+                              loading="lazy"
+                              decoding="async"
                               className="w-full h-full object-cover"
                             />
                             {item.badge && (
@@ -761,29 +786,47 @@ export function LandingPageRenderer({
                   forceCompact ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-3'
                 } gap-5`}
               >
-                {block.items.map((item) => (
-                  <div
-                    key={item.id}
-                    className={`p-6 border ${cardRadius}`}
-                    style={{
-                      backgroundColor: theme.surfaceColor,
-                      borderColor: `${theme.textColor}16`,
-                    }}
-                  >
+                {block.items.map((item) => {
+                  const featureImg = sanitizeLandingUrl(item.imageUrl);
+                  return (
                     <div
-                      className="w-9 h-9 rounded-full flex items-center justify-center mb-4"
-                      style={{ backgroundColor: `${theme.accentColor}1A`, color: theme.accentColor }}
+                      key={item.id}
+                      className={`overflow-hidden border ${cardRadius}`}
+                      style={{
+                        backgroundColor: theme.surfaceColor,
+                        borderColor: `${theme.textColor}16`,
+                      }}
                     >
-                      <Sparkles className="w-4 h-4" />
+                      {featureImg && (
+                        <div className="aspect-[16/10] w-full overflow-hidden bg-black/5">
+                          <img
+                            src={featureImg}
+                            alt={item.imageAlt || item.title}
+                            loading="lazy"
+                            decoding="async"
+                            className="w-full h-full object-cover"
+                          />
+                        </div>
+                      )}
+                      <div className="p-6">
+                        {!featureImg && (
+                          <div
+                            className="w-9 h-9 rounded-full flex items-center justify-center mb-4"
+                            style={{ backgroundColor: `${theme.accentColor}1A`, color: theme.accentColor }}
+                          >
+                            <Sparkles className="w-4 h-4" />
+                          </div>
+                        )}
+                        <h3 className="text-base font-semibold" style={{ color: theme.textColor }}>
+                          {item.title}
+                        </h3>
+                        <p className="mt-1.5 text-sm leading-relaxed" style={{ color: theme.mutedTextColor }}>
+                          {item.description}
+                        </p>
+                      </div>
                     </div>
-                    <h3 className="text-base font-semibold" style={{ color: theme.textColor }}>
-                      {item.title}
-                    </h3>
-                    <p className="mt-1.5 text-sm leading-relaxed" style={{ color: theme.mutedTextColor }}>
-                      {item.description}
-                    </p>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           </section>
@@ -821,6 +864,8 @@ export function LandingPageRenderer({
                     <img
                       src={avatar}
                       alt={block.author}
+                      loading="lazy"
+                      decoding="async"
                       className="w-10 h-10 rounded-full object-cover"
                     />
                   )}
@@ -883,14 +928,89 @@ export function LandingPageRenderer({
             : block.style === 'soft'
             ? theme.surfaceColor
             : theme.accentColor;
-        const fg =
-          block.style === 'dark'
+        const ctaImg = sanitizeLandingUrl(block.imageUrl);
+        const imageLayout = block.imageLayout === 'background' ? 'background' : 'top';
+        const isBgImage = Boolean(ctaImg && imageLayout === 'background');
+        const isTopImage = Boolean(ctaImg && imageLayout === 'top');
+        const useFullWidthBtn = block.fullWidthButton ?? isTopImage;
+        const fg = isBgImage
+          ? '#FFFFFF'
+          : block.style === 'dark'
             ? '#FFFFFF'
             : block.style === 'soft'
-            ? theme.textColor
-            : theme.accentTextColor;
-        const muted =
-          block.style === 'soft' ? theme.mutedTextColor : `${fg}CC`;
+              ? theme.textColor
+              : theme.accentTextColor;
+        const muted = isBgImage
+          ? 'rgba(255,255,255,0.88)'
+          : block.style === 'soft'
+            ? theme.mutedTextColor
+            : `${fg}CC`;
+
+        if (isTopImage) {
+          const innerImgRadius =
+            theme.buttonStyle === 'square'
+              ? 'rounded-none'
+              : theme.buttonStyle === 'rounded'
+                ? 'rounded-lg'
+                : 'rounded-2xl';
+          return (
+            <section
+              key={block.id}
+              data-lp-block-id={block.id}
+              data-lp-block-type="cta"
+              className="py-10 sm:py-14"
+            >
+              <div className={containerClass}>
+                <div
+                  className={`overflow-hidden p-4 sm:p-5 text-center ${cardRadius} ${
+                    block.style === 'soft' ? 'border shadow-sm' : 'shadow-sm'
+                  }`}
+                  style={{
+                    backgroundColor: bg,
+                    borderColor: `${theme.textColor}18`,
+                  }}
+                >
+                  <div className={`overflow-hidden ${innerImgRadius} bg-black/5`}>
+                    <img
+                      src={ctaImg}
+                      alt={block.imageAlt || block.heading}
+                      {...primaryImgProps}
+                      className="w-full aspect-[16/9] sm:aspect-[16/10] max-h-[520px] object-cover"
+                    />
+                  </div>
+                  <div className="px-2 sm:px-6 pt-5 sm:pt-6 pb-2">
+                    <h2
+                      className={`${headingFont} ${forceCompact ? 'text-xl' : 'text-2xl sm:text-3xl'} leading-tight`}
+                      style={{ color: fg }}
+                    >
+                      {block.heading}
+                    </h2>
+                    {block.body && (
+                      <p
+                        className="mt-2.5 text-sm sm:text-base max-w-2xl mx-auto leading-relaxed whitespace-pre-line"
+                        style={{ color: muted }}
+                      >
+                        {block.body}
+                      </p>
+                    )}
+                    <div className="mt-6">
+                      <LandingActionButton
+                        button={block.button}
+                        variant={block.style === 'soft' ? 'primary' : 'inverted'}
+                        theme={theme}
+                        pageSlug={page.slug}
+                        previewMode={previewMode}
+                        variantTag={variantTag}
+                        onConversionClick={onConversionClick}
+                        className={useFullWidthBtn ? 'w-full py-3.5 text-sm sm:text-base font-semibold' : ''}
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
+          );
+        }
 
         return (
           <section
@@ -901,38 +1021,52 @@ export function LandingPageRenderer({
           >
             <div className={containerClass}>
               <div
-                className={`px-6 py-12 sm:px-12 sm:py-14 text-center ${cardRadius} ${
-                  block.style === 'soft' ? 'border' : ''
+                className={`relative overflow-hidden px-6 py-12 sm:px-12 sm:py-14 text-center ${cardRadius} ${
+                  block.style === 'soft' && !isBgImage ? 'border' : ''
                 }`}
                 style={{
                   backgroundColor: bg,
                   borderColor: `${theme.textColor}16`,
                 }}
               >
-                <h2
-                  className={`${headingFont} ${forceCompact ? 'text-2xl' : 'text-2xl sm:text-4xl'}`}
-                  style={{ color: fg }}
-                >
-                  {block.heading}
-                </h2>
-                {block.body && (
-                  <p
-                    className="mt-3 text-sm sm:text-base max-w-xl mx-auto leading-relaxed"
-                    style={{ color: muted }}
-                  >
-                    {block.body}
-                  </p>
+                {isBgImage && (
+                  <>
+                    <img
+                      src={ctaImg}
+                      alt={block.imageAlt || block.heading}
+                      {...primaryImgProps}
+                      className="absolute inset-0 w-full h-full object-cover"
+                    />
+                    <div className="absolute inset-0 bg-[#1B1715]/60" aria-hidden="true" />
+                  </>
                 )}
-                <div className="mt-7">
-                  <LandingActionButton
-                    button={block.button}
-                    variant={block.style === 'soft' ? 'primary' : 'inverted'}
-                    theme={theme}
-                    pageSlug={page.slug}
-                    previewMode={previewMode}
-                    variantTag={variantTag}
-                    onConversionClick={onConversionClick}
-                  />
+                <div className="relative z-10">
+                  <h2
+                    className={`${headingFont} ${forceCompact ? 'text-2xl' : 'text-2xl sm:text-4xl'}`}
+                    style={{ color: fg }}
+                  >
+                    {block.heading}
+                  </h2>
+                  {block.body && (
+                    <p
+                      className="mt-3 text-sm sm:text-base max-w-xl mx-auto leading-relaxed whitespace-pre-line"
+                      style={{ color: muted }}
+                    >
+                      {block.body}
+                    </p>
+                  )}
+                  <div className="mt-7">
+                    <LandingActionButton
+                      button={block.button}
+                      variant={block.style === 'soft' && !isBgImage ? 'primary' : 'inverted'}
+                      theme={theme}
+                      pageSlug={page.slug}
+                      previewMode={previewMode}
+                      variantTag={variantTag}
+                      onConversionClick={onConversionClick}
+                      className={useFullWidthBtn ? 'w-full py-3.5 text-sm sm:text-base font-semibold' : ''}
+                    />
+                  </div>
                 </div>
               </div>
             </div>

@@ -11,7 +11,7 @@ import {
 } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 import { SiteDataProvider, useSiteData } from './context/SiteDataContext';
-import { AdProvider } from './context/AdContext';
+import { AdProvider, useAds } from './context/AdContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { WishlistProvider } from './context/WishlistContext';
 import { QuickViewProvider } from './context/QuickViewContext';
@@ -259,8 +259,25 @@ function DynamicCategoryRoute() {
   return <CategoryPage mainSlug={mainSlug} />;
 }
 
+function RouteAwareDataLoader() {
+  const { pathname } = useLocation();
+  const { ensureCatalogLoaded } = useSiteData();
+  const { ensureAdsLoaded } = useAds();
+
+  useEffect(() => {
+    if (/^\/lp(\/|$)/.test(pathname)) return;
+    ensureCatalogLoaded();
+    ensureAdsLoaded();
+  }, [pathname, ensureCatalogLoaded, ensureAdsLoaded]);
+
+  return null;
+}
+
 export default function App() {
   useEffect(() => {
+    if (typeof window !== 'undefined' && /^\/lp(\/|$)/.test(window.location.pathname)) {
+      return;
+    }
     return scheduleIdleRoutePrefetch();
   }, []);
 
@@ -273,6 +290,7 @@ export default function App() {
             <WishlistProvider>
               <QuickViewProvider>
                 <BrowserRouter>
+                  <RouteAwareDataLoader />
                   <ScrollToTop />
                   <RedirectMonitor />
                   <FaviconSync />

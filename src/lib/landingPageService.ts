@@ -16,6 +16,7 @@ import {
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import { logActivity } from './cmsService';
 import { isSafeHttpUrl, slugify } from './seo';
+import { toUtcDateKey } from './landingPageAbMath';
 import type {
   LandingAbStatus,
   LandingBlockType,
@@ -23,6 +24,7 @@ import type {
   LandingHeatmapDevice,
   LandingHeatmapTargetKind,
   LandingPage,
+  LandingPageAbDailyStat,
   LandingPageAbStat,
   LandingPageAbTest,
   LandingPageBlock,
@@ -57,12 +59,16 @@ export function buildLandingPagePath(slug: string): string {
   return `/lp/${clean}`;
 }
 
+export const LANDING_PAGE_CUSTOM_ORIGIN = (
+  (typeof import.meta !== 'undefined' && import.meta.env?.VITE_PUBLIC_SITE_URL) ||
+  'https://softlifepicks.com'
+)
+  .trim()
+  .replace(/\/+$/, '');
+
 export function buildLandingPageUrl(slug: string): string {
   const path = buildLandingPagePath(slug);
-  if (typeof window === 'undefined') {
-    return `https://softlifepicks.com${path}`;
-  }
-  return `${window.location.origin}${path}`;
+  return `${LANDING_PAGE_CUSTOM_ORIGIN}${path}`;
 }
 
 export function sanitizeLandingUrl(url?: string): string {
@@ -699,8 +705,9 @@ export async function toggleLandingPageStatus(
 export async function deleteLandingPage(page: LandingPage): Promise<void> {
   try {
     await deleteDoc(doc(db, 'landingPages', page.slug));
-    // Clean up associated anonymous A/B metrics document and heatmap clicks if present.
+    // Clean up associated anonymous A/B metrics, daily rollups, and heatmap clicks if present.
     await deleteDoc(doc(db, 'landingPageAbStats', page.slug)).catch(() => {});
+    await clearLandingPageAbDailyStats(page.slug).catch(() => {});
     await clearLandingPageHeatmapClicks(page.slug, { skipLog: true }).catch(() => {});
     await logActivity('deleted landing page', 'landing-page', `${page.title} (/lp/${page.slug})`);
   } catch (error) {
@@ -777,10 +784,13 @@ export async function recordLandingPageAbView(
     }
   }
 
+  const dateKey = toUtcDateKey(new Date());
+  const dailyId = `${slug}__${dateKey}`;
   const ref = doc(db, 'landingPageAbStats', slug);
+  const dailyRef = doc(db, 'landingPageAbDailyStats', dailyId);
   try {
     await runTransaction(db, async (tx) => {
-      const snap = await tx.get(ref);
+      const [snap, dailySnap] = await Promise.all([tx.get(ref), tx.get(dailyRef)]);
       if (!snap.exists()) {
         tx.set(ref, {
           id: slug,
@@ -791,16 +801,38 @@ export async function recordLandingPageAbView(
           conversionsB: 0,
           updatedAt: serverTimestamp(),
         });
-        return;
+      } else {
+        const curr = snap.data() as Partial<LandingPageAbStat>;
+        tx.update(ref, {
+          viewsA: (curr.viewsA || 0) + (variant === 'A' ? 1 : 0),
+          conversionsA: curr.conversionsA || 0,
+          viewsB: (curr.viewsB || 0) + (variant === 'B' ? 1 : 0),
+          conversionsB: curr.conversionsB || 0,
+          updatedAt: serverTimestamp(),
+        });
       }
-      const curr = snap.data() as Partial<LandingPageAbStat>;
-      tx.update(ref, {
-        viewsA: (curr.viewsA || 0) + (variant === 'A' ? 1 : 0),
-        conversionsA: curr.conversionsA || 0,
-        viewsB: (curr.viewsB || 0) + (variant === 'B' ? 1 : 0),
-        conversionsB: curr.conversionsB || 0,
-        updatedAt: serverTimestamp(),
-      });
+
+      if (!dailySnap.exists()) {
+        tx.set(dailyRef, {
+          id: dailyId,
+          slug,
+          dateKey,
+          viewsA: variant === 'A' ? 1 : 0,
+          conversionsA: 0,
+          viewsB: variant === 'B' ? 1 : 0,
+          conversionsB: 0,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        const currDaily = dailySnap.data() as Partial<LandingPageAbDailyStat>;
+        tx.update(dailyRef, {
+          viewsA: (currDaily.viewsA || 0) + (variant === 'A' ? 1 : 0),
+          conversionsA: currDaily.conversionsA || 0,
+          viewsB: (currDaily.viewsB || 0) + (variant === 'B' ? 1 : 0),
+          conversionsB: currDaily.conversionsB || 0,
+          updatedAt: serverTimestamp(),
+        });
+      }
     });
   } catch (err) {
     console.warn('A/B view tracking skipped:', err);
@@ -824,10 +856,13 @@ export async function recordLandingPageAbConversion(
     }
   }
 
+  const dateKey = toUtcDateKey(new Date());
+  const dailyId = `${slug}__${dateKey}`;
   const ref = doc(db, 'landingPageAbStats', slug);
+  const dailyRef = doc(db, 'landingPageAbDailyStats', dailyId);
   try {
     await runTransaction(db, async (tx) => {
-      const snap = await tx.get(ref);
+      const [snap, dailySnap] = await Promise.all([tx.get(ref), tx.get(dailyRef)]);
       if (!snap.exists()) {
         // View doc should already exist; skip conversion-only create to satisfy rules.
         return;
@@ -840,6 +875,16 @@ export async function recordLandingPageAbConversion(
         conversionsB: (curr.conversionsB || 0) + (variant === 'B' ? 1 : 0),
         updatedAt: serverTimestamp(),
       });
+      if (dailySnap.exists()) {
+        const currDaily = dailySnap.data() as Partial<LandingPageAbDailyStat>;
+        tx.update(dailyRef, {
+          viewsA: currDaily.viewsA || 0,
+          conversionsA: (currDaily.conversionsA || 0) + (variant === 'A' ? 1 : 0),
+          viewsB: currDaily.viewsB || 0,
+          conversionsB: (currDaily.conversionsB || 0) + (variant === 'B' ? 1 : 0),
+          updatedAt: serverTimestamp(),
+        });
+      }
     });
   } catch (err) {
     console.warn('A/B conversion tracking skipped:', err);
@@ -890,6 +935,58 @@ export async function fetchLandingPageAbStat(rawSlug: string): Promise<LandingPa
   }
 }
 
+export async function fetchLandingPageAbDailyStats(
+  rawSlug: string,
+  maxDocs = 366
+): Promise<LandingPageAbDailyStat[]> {
+  const slug = normalizeLandingSlug(rawSlug);
+  if (!isValidLandingSlug(slug)) return [];
+  try {
+    const q = query(
+      collection(db, 'landingPageAbDailyStats'),
+      where('slug', '==', slug),
+      limit(Math.max(1, Math.min(732, maxDocs)))
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => {
+        const data = d.data() as Partial<LandingPageAbDailyStat>;
+        return {
+          id: data.id || d.id,
+          slug: data.slug || slug,
+          dateKey: typeof data.dateKey === 'string' ? data.dateKey : '',
+          viewsA: typeof data.viewsA === 'number' ? data.viewsA : 0,
+          conversionsA: typeof data.conversionsA === 'number' ? data.conversionsA : 0,
+          viewsB: typeof data.viewsB === 'number' ? data.viewsB : 0,
+          conversionsB: typeof data.conversionsB === 'number' ? data.conversionsB : 0,
+          updatedAt: data.updatedAt,
+        };
+      })
+      .sort((a, b) => a.dateKey.localeCompare(b.dateKey));
+  } catch (err) {
+    console.warn('Daily A/B stats unavailable:', err);
+    return [];
+  }
+}
+
+export async function clearLandingPageAbDailyStats(rawSlug: string): Promise<number> {
+  const slug = normalizeLandingSlug(rawSlug);
+  if (!isValidLandingSlug(slug)) return 0;
+  const q = query(
+    collection(db, 'landingPageAbDailyStats'),
+    where('slug', '==', slug),
+    limit(500)
+  );
+  const snap = await getDocs(q);
+  if (snap.empty) return 0;
+  const batch = writeBatch(db);
+  for (const d of snap.docs) {
+    batch.delete(d.ref);
+  }
+  await batch.commit();
+  return snap.docs.length;
+}
+
 export async function resetLandingPageAbStats(rawSlug: string): Promise<void> {
   const slug = normalizeLandingSlug(rawSlug);
   if (!isValidLandingSlug(slug)) return;
@@ -903,6 +1000,7 @@ export async function resetLandingPageAbStats(rawSlug: string): Promise<void> {
       conversionsB: 0,
       updatedAt: serverTimestamp(),
     });
+    await clearLandingPageAbDailyStats(slug).catch(() => {});
     await logActivity('reset A/B test stats', 'landing-page', `/lp/${slug}`);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `landingPageAbStats/${slug}`);

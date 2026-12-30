@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { CheckCircle2, Mail, MapPin } from 'lucide-react';
 import { useSiteData } from '../context/SiteDataContext';
-import { submitContactMessage } from '../lib/cmsService';
+import { submitContactMessage, subscribeNewsletter } from '../lib/cmsService';
 import { applySeoMeta } from '../lib/seo';
 import { PublicLayout } from '../components/PublicLayout';
 
@@ -11,6 +11,8 @@ export function ContactPage() {
   const [email, setEmail] = useState('');
   const [subject, setSubject] = useState('');
   const [message, setMessage] = useState('');
+  const [subscribeEmail, setSubscribeEmail] = useState(false);
+  const [subscribedConfirmed, setSubscribedConfirmed] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [sent, setSent] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -56,11 +58,18 @@ export function ContactPage() {
     setSubmitting(true);
     try {
       await submitContactMessage({ name, email, subject, message });
+      if (subscribeEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+        await subscribeNewsletter(email.trim(), 'contact-form', true).catch(() => {});
+        setSubscribedConfirmed(true);
+      } else {
+        setSubscribedConfirmed(false);
+      }
       setSent(true);
       setName('');
       setEmail('');
       setSubject('');
       setMessage('');
+      setSubscribeEmail(false);
     } catch {
       setError('Could not send your message right now. Please try again.');
     } finally {
@@ -107,6 +116,7 @@ export function ContactPage() {
                   </h2>
                   <p className="text-sm text-[#5E5751] max-w-md mx-auto mb-6">
                     Thank you for writing to SoftLifePicks. Our editorial team reviews every message within two business days.
+                    {subscribedConfirmed ? ' You have also been added to our weekly email letter.' : ''}
                   </p>
                   <button
                     type="button"
@@ -139,11 +149,16 @@ export function ContactPage() {
                       <input
                         id="contact-email"
                         type="email"
+                        autoComplete="email"
                         required
                         value={email}
                         onChange={(e) => setEmail(e.target.value)}
+                        placeholder="you@example.com"
                         className="w-full px-4 py-2.5 bg-[#FFFDFC] border border-[#DFD5CA] rounded-full text-sm focus:outline-none focus:border-[#A56572]"
                       />
+                      <p className="mt-1 text-[11px] text-[#7B736C] px-1">
+                        We&apos;ll send our reply to this email address.
+                      </p>
                     </div>
                   </div>
 
@@ -174,6 +189,25 @@ export function ContactPage() {
                       onChange={(e) => setMessage(e.target.value)}
                       className="w-full px-4 py-3 bg-[#FFFDFC] border border-[#DFD5CA] rounded-2xl text-sm focus:outline-none focus:border-[#A56572]"
                     />
+                  </div>
+
+                  <div className="pt-4 border-t border-[#EFE8E1] space-y-2">
+                    <div className="flex items-center gap-2 text-xs font-medium text-[#34312F]">
+                      <Mail className="w-3.5 h-3.5 text-[#A56572] shrink-0" />
+                      <span>Email Updates</span>
+                    </div>
+                    <label htmlFor="contact-email-updates" className="flex items-start gap-2.5 text-xs text-[#5E5751] cursor-pointer">
+                      <input
+                        id="contact-email-updates"
+                        type="checkbox"
+                        checked={subscribeEmail}
+                        onChange={(e) => setSubscribeEmail(e.target.checked)}
+                        className="mt-0.5 accent-[#A56572]"
+                      />
+                      <span>
+                        Also subscribe my email to the weekly SoftLifePicks edit with new reviews and calm living finds. You can unsubscribe anytime.
+                      </span>
+                    </label>
                   </div>
 
                   {error && <p className="text-xs text-red-700">{error}</p>}

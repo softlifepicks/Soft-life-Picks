@@ -4088,7 +4088,11 @@ async function startServer() {
 
   app.use((req: Request, res: Response, next) => {
     const cleanReqPath = (req.path || '/').replace(/\/+$/, '') || '/';
-    if (cleanReqPath === '/affiliate-disclosure') {
+    if (
+      cleanReqPath === '/affiliate-disclosure' ||
+      cleanReqPath === '/lp' ||
+      cleanReqPath.startsWith('/lp/')
+    ) {
       res.setHeader('X-Robots-Tag', 'noindex, nofollow');
     }
     next();
@@ -5233,7 +5237,12 @@ async function startServer() {
         const baseUrl = getBaseUrl(req);
         const cleanPath = req.path.length > 1 ? req.path.replace(/\/+$/, '') : '/';
 
-        if (cleanPath.startsWith('/admin') || cleanPath === '/search') {
+        if (
+          cleanPath.startsWith('/admin') ||
+          cleanPath === '/search' ||
+          cleanPath === '/lp' ||
+          cleanPath.startsWith('/lp/')
+        ) {
           const robotsHtml = htmlTemplate
             .replace(
               /<meta\s+name="robots"[^>]*>/i,

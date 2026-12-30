@@ -4,6 +4,8 @@ Disallow: /admin
 Disallow: /admin/
 Disallow: /api/
 Disallow: /search
+Disallow: /lp
+Disallow: /lp/
 Disallow: /affiliate-disclosure
 Disallow: /affiliate-disclosure/
 

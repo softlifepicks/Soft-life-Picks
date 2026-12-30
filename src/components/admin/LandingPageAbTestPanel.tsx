@@ -3,6 +3,7 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
+  Cell,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -21,8 +22,11 @@ import {
   Trophy,
 } from 'lucide-react';
 import {
+  aggregateDailyAbStats,
   computeAbTestMetrics,
+  formatDateRangeLabel,
   formatPercent,
+  isDateRangeActive,
 } from '../../lib/landingPageAbMath';
 import {
   buildLandingPagePath,
@@ -30,11 +34,14 @@ import {
   createDefaultAbTestFromPage,
 } from '../../lib/landingPageService';
 import { ConfirmDialog } from './ConfirmDialog';
+import { LandingPageDateRangePicker } from './LandingPageDateRangePicker';
 import { LandingPageHeatmapPanel } from './LandingPageHeatmapPanel';
 import type {
   LandingAbStatus,
+  LandingDateRangeFilter,
   LandingHeatmapDisplayMode,
   LandingPage,
+  LandingPageAbDailyStat,
   LandingPageAbStat,
   LandingPageHeatmapClick,
   LandingVariantKey,
@@ -43,6 +50,9 @@ import type {
 interface LandingPageAbTestPanelProps {
   page: LandingPage;
   stat: LandingPageAbStat | null;
+  dailyStats: LandingPageAbDailyStat[];
+  dateRange: LandingDateRangeFilter;
+  onChangeDateRange: (next: LandingDateRangeFilter) => void;
   loadingStat: boolean;
   isNew: boolean;
   activeVariant: LandingVariantKey;
@@ -95,6 +105,9 @@ const STATUS_META: Record<
 export function LandingPageAbTestPanel({
   page,
   stat,
+  dailyStats,
+  dateRange,
+  onChangeDateRange,
   loadingStat,
   isNew,
   activeVariant,
@@ -119,7 +132,17 @@ export function LandingPageAbTestPanel({
   const [resetting, setResetting] = useState(false);
 
   const ab = page.abTest;
-  const metrics = useMemo(() => computeAbTestMetrics(stat), [stat]);
+  const dateFilterActive = isDateRangeActive(dateRange);
+  const effectiveStat = useMemo(() => {
+    if (!dateFilterActive) return stat;
+    return aggregateDailyAbStats(dailyStats, dateRange, page.slug);
+  }, [dateFilterActive, stat, dailyStats, dateRange, page.slug]);
+
+  const metrics = useMemo(() => computeAbTestMetrics(effectiveStat), [effectiveStat]);
+  const hasLifetimeVisitsWithoutDaily =
+    dateFilterActive &&
+    dailyStats.length === 0 &&
+    ((stat?.viewsA || 0) + (stat?.viewsB || 0)) > 0;
 
   const chartData = useMemo(() => {
     const labelA = ab?.labelA || 'Variation A';
@@ -130,12 +153,14 @@ export function LandingPageAbTestPanel({
         cvr: Number(metrics.cvrA.toFixed(2)),
         views: metrics.viewsA,
         conversions: metrics.conversionsA,
+        fill: '#34312F',
       },
       {
         name: labelB.length > 18 ? `${labelB.slice(0, 16)}…` : labelB,
         cvr: Number(metrics.cvrB.toFixed(2)),
         views: metrics.viewsB,
         conversions: metrics.conversionsB,
+        fill: '#A56572',
       },
     ];
   }, [ab?.labelA, ab?.labelB, metrics]);
@@ -449,6 +474,9 @@ export function LandingPageAbTestPanel({
         </div>
       </div>
 
+      {/* Shared Date Range Picker for A/B Metrics & Heatmap */}
+      <LandingPageDateRangePicker value={dateRange} onChange={onChangeDateRange} />
+
       {/* Conversion Performance Card */}
       <div className="bg-white border border-[#EAE1D8] rounded-2xl p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -457,7 +485,7 @@ export function LandingPageAbTestPanel({
               Conversion Tracking Results
             </h3>
             <p className="text-[11px] text-[#7B736C]">
-              Goal: {ab.goalLabel || 'CTA / Affiliate Click'} (deduplicated per visitor session)
+              Goal: {ab.goalLabel || 'CTA / Affiliate Click'} · {formatDateRangeLabel(dateRange)}
             </p>
           </div>
           <div className="flex items-center gap-1.5">
@@ -557,9 +585,15 @@ export function LandingPageAbTestPanel({
             <div className="font-semibold">
               {metrics.totalViews > 0
                 ? `${metrics.confidencePercent.toFixed(1)}% statistical confidence`
+                : dateFilterActive
+                ? `No visits recorded for ${formatDateRangeLabel(dateRange)}`
                 : 'Awaiting first visitor'}
             </div>
-            <p className="text-[11px] opacity-90">{metrics.recommendation}</p>
+            <p className="text-[11px] opacity-90">
+              {hasLifetimeVisitsWithoutDaily
+                ? 'Daily date-range rollups begin tracking with new visits from today onward. Switch to All to view lifetime totals.'
+                : metrics.recommendation}
+            </p>
           </div>
         </div>
 
@@ -585,7 +619,11 @@ export function LandingPageAbTestPanel({
                     fontSize: '12px',
                   }}
                 />
-                <Bar dataKey="cvr" fill="#A56572" radius={[8, 8, 0, 0]} maxBarSize={64} />
+                <Bar dataKey="cvr" radius={[8, 8, 0, 0]} maxBarSize={64}>
+                  {chartData.map((entry) => (
+                    <Cell key={entry.name} fill={entry.fill} />
+                  ))}
+                </Bar>
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -633,6 +671,9 @@ export function LandingPageAbTestPanel({
       {/* Click-Tracking Heatmap & Hotspots Card */}
       <LandingPageHeatmapPanel
         page={page}
+        stat={effectiveStat}
+        dateRange={dateRange}
+        onChangeDateRange={onChangeDateRange}
         clicks={heatmapClicks}
         loading={loadingHeatmap}
         isNew={isNew}

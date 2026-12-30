@@ -942,6 +942,29 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidLandingAbDailyStatId(id) {
+      return id is string && id.size() >= 13 && id.size() <= 172
+        && id.matches('^[a-z0-9-]+__[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$');
+    }
+
+    function isValidLandingPageAbDailyStat(data) {
+      return data.keys().hasAll([
+        'id', 'slug', 'dateKey', 'viewsA', 'conversionsA', 'viewsB', 'conversionsB', 'updatedAt'
+      ])
+        && data.keys().hasOnly([
+          'id', 'slug', 'dateKey', 'viewsA', 'conversionsA', 'viewsB', 'conversionsB', 'updatedAt'
+        ])
+        && isValidLandingAbDailyStatId(data.id)
+        && isValidSlug(data.slug)
+        && isValidDateKey(data.dateKey)
+        && data.id == (data.slug + '__' + data.dateKey)
+        && data.viewsA is int && data.viewsA >= 0 && data.viewsA <= 10000000
+        && data.conversionsA is int && data.conversionsA >= 0 && data.conversionsA <= 10000000
+        && data.viewsB is int && data.viewsB >= 0 && data.viewsB <= 10000000
+        && data.conversionsB is int && data.conversionsB >= 0 && data.conversionsB <= 10000000
+        && data.updatedAt is timestamp;
+    }
+
     function isValidLandingHeatmapClick(data) {
       return data.keys().hasAll([
         'id', 'slug', 'variant', 'xPct', 'yPct',
@@ -1938,6 +1961,63 @@ service cloud.firestore {
           )
         );
       allow delete: if isValidSlug(slug) && (isSuperAdmin() || isEditor());
+    }
+
+    match /landingPageAbDailyStats/{statId} {
+      // Anonymous daily A/B rollups keyed by slug__YYYY-MM-DD (no PII). Public list denied.
+      allow get: if isValidLandingAbDailyStatId(statId) && (
+        isSuperAdmin()
+        || isEditor()
+        || (
+          exists(/databases/$(database)/documents/landingPages/$(statId.split('__')[0]))
+          && get(/databases/$(database)/documents/landingPages/$(statId.split('__')[0])).data.status == 'published'
+        )
+      );
+      allow list: if isSuperAdmin() || isEditor();
+      allow create: if isValidLandingAbDailyStatId(statId)
+        && isValidLandingPageAbDailyStat(incoming())
+        && incoming().id == statId
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/landingPages/$(incoming().slug))
+        && (
+          (
+            get(/databases/$(database)/documents/landingPages/$(incoming().slug)).data.status == 'published'
+            && (
+              (incoming().viewsA == 1 && incoming().conversionsA == 0 && incoming().viewsB == 0 && incoming().conversionsB == 0)
+              || (incoming().viewsA == 0 && incoming().conversionsA == 0 && incoming().viewsB == 1 && incoming().conversionsB == 0)
+            )
+          )
+          || (
+            (isSuperAdmin() || isEditor())
+            && incoming().viewsA == 0 && incoming().conversionsA == 0 && incoming().viewsB == 0 && incoming().conversionsB == 0
+          )
+        );
+      allow update: if isValidLandingAbDailyStatId(statId)
+        && isValidLandingPageAbDailyStat(incoming())
+        && incoming().id == existing().id
+        && incoming().slug == existing().slug
+        && incoming().dateKey == existing().dateKey
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'viewsA', 'conversionsA', 'viewsB', 'conversionsB', 'updatedAt'
+        ])
+        && (
+          (
+            exists(/databases/$(database)/documents/landingPages/$(existing().slug))
+            && get(/databases/$(database)/documents/landingPages/$(existing().slug)).data.status == 'published'
+            && (
+              (incoming().viewsA == existing().viewsA + 1 && incoming().conversionsA == existing().conversionsA && incoming().viewsB == existing().viewsB && incoming().conversionsB == existing().conversionsB)
+              || (incoming().viewsB == existing().viewsB + 1 && incoming().viewsA == existing().viewsA && incoming().conversionsA == existing().conversionsA && incoming().conversionsB == existing().conversionsB)
+              || (incoming().conversionsA == existing().conversionsA + 1 && incoming().viewsA == existing().viewsA && incoming().viewsB == existing().viewsB && incoming().conversionsB == existing().conversionsB)
+              || (incoming().conversionsB == existing().conversionsB + 1 && incoming().viewsA == existing().viewsA && incoming().viewsB == existing().viewsB && incoming().conversionsA == existing().conversionsA)
+            )
+          )
+          || (
+            (isSuperAdmin() || isEditor())
+            && incoming().viewsA == 0 && incoming().conversionsA == 0 && incoming().viewsB == 0 && incoming().conversionsB == 0
+          )
+        );
+      allow delete: if isValidLandingAbDailyStatId(statId) && (isSuperAdmin() || isEditor());
     }
 
     match /landingPageHeatmapClicks/{clickId} {

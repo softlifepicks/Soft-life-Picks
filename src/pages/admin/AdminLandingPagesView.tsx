@@ -30,6 +30,7 @@ import {
   createDefaultLandingBlock,
   createEmptyLandingPage,
   deleteLandingPage,
+  fetchLandingPageAbDailyStats,
   fetchLandingPageAbStat,
   fetchLandingPageAbStatsMap,
   fetchLandingPageHeatmapClicks,
@@ -57,8 +58,10 @@ import { ConfirmDialog } from '../../components/admin/ConfirmDialog';
 import type { AffiliateLink, MediaItem, Product } from '../../types/cms';
 import type {
   LandingBlockType,
+  LandingDateRangeFilter,
   LandingHeatmapDisplayMode,
   LandingPage,
+  LandingPageAbDailyStat,
   LandingPageAbStat,
   LandingPageBlock,
   LandingPageHeatmapClick,
@@ -123,6 +126,12 @@ export function AdminLandingPagesView({
 
   // A/B testing state
   const [abStatsMap, setAbStatsMap] = useState<Record<string, LandingPageAbStat>>({});
+  const [abDailyStats, setAbDailyStats] = useState<LandingPageAbDailyStat[]>([]);
+  const [dateRange, setDateRange] = useState<LandingDateRangeFilter>({
+    preset: 'all',
+    startDate: '',
+    endDate: '',
+  });
   const [activeVariant, setActiveVariant] = useState<LandingVariantKey>('A');
   const [loadingAbStat, setLoadingAbStat] = useState(false);
 
@@ -163,7 +172,10 @@ export function AdminLandingPagesView({
     if (!slug) return;
     setLoadingAbStat(true);
     try {
-      const stat = await fetchLandingPageAbStat(slug);
+      const [stat, daily] = await Promise.all([
+        fetchLandingPageAbStat(slug),
+        fetchLandingPageAbDailyStats(slug),
+      ]);
       setAbStatsMap((prev) => {
         if (!stat) {
           const next = { ...prev };
@@ -172,6 +184,7 @@ export function AdminLandingPagesView({
         }
         return { ...prev, [slug]: stat };
       });
+      setAbDailyStats(daily);
     } finally {
       setLoadingAbStat(false);
     }
@@ -254,6 +267,8 @@ export function AdminLandingPagesView({
     setFilteredHeatmapA(null);
     setFilteredHeatmapB(null);
     setHeatmapVisible(false);
+    setAbDailyStats([]);
+    setDateRange({ preset: 'all', startDate: '', endDate: '' });
   };
 
   const openEdit = (page: LandingPage) => {
@@ -269,6 +284,8 @@ export function AdminLandingPagesView({
     setFilteredHeatmapA(null);
     setFilteredHeatmapB(null);
     setHeatmapVisible(false);
+    setAbDailyStats([]);
+    setDateRange({ preset: 'all', startDate: '', endDate: '' });
     if (page.abTest) {
       void refreshSingleAbStat(page.slug);
       void refreshHeatmapClicks(page.slug);
@@ -845,6 +862,9 @@ export function AdminLandingPagesView({
               <LandingPageAbTestPanel
                 page={editing}
                 stat={activeAbStat}
+                dailyStats={abDailyStats}
+                dateRange={dateRange}
+                onChangeDateRange={setDateRange}
                 loadingStat={loadingAbStat}
                 isNew={isNew}
                 activeVariant={effectiveVariant}
@@ -884,7 +904,7 @@ export function AdminLandingPagesView({
                     Private Shareable Campaign URL
                   </div>
                   <p className="text-[11px] text-[#6E665F] leading-relaxed">
-                    This page is hidden from navigation, homepage, search, and sitemaps. It also includes <code className="text-[10px] bg-white px-1 py-0.5 rounded border border-[#EAE1D8]">noindex, nofollow</code> so only people with this link can view it.
+                    Shareable links always use your custom domain (<strong className="text-[#34312F]">softlifepicks.com</strong>) and stay hidden from navigation, homepage, search, and sitemaps with <code className="text-[10px] bg-white px-1 py-0.5 rounded border border-[#EAE1D8]">noindex, nofollow</code>. Use <strong>Open Page</strong> above to preview on your current host before publishing your domain.
                   </p>
                   <div className="flex items-center gap-2">
                     <code className="flex-1 px-3 py-2 rounded-lg bg-white border border-[#DFD5CA] text-[11px] text-[#34312F] truncate">
@@ -1055,8 +1075,8 @@ export function AdminLandingPagesView({
           {/* Right Live Preview Pane */}
           {showPreview && (
             <div className="xl:col-span-7">
-              <div className="sticky top-[104px] bg-white border border-[#EAE1D8] rounded-2xl overflow-hidden shadow-sm">
-                <div className="px-4 py-2.5 border-b border-[#EAE1D8] bg-[#FCF9F6] flex flex-wrap items-center justify-between gap-2">
+              <div className="sticky top-[104px] bg-white border border-[#EAE1D8] rounded-2xl overflow-hidden shadow-sm flex flex-col max-h-[calc(100vh-124px)]">
+                <div className="px-4 py-2.5 border-b border-[#EAE1D8] bg-[#FCF9F6] flex flex-wrap items-center justify-between gap-2 shrink-0">
                   <div className="flex items-center gap-2 min-w-0">
                     <span className="text-[11px] font-semibold text-[#5E5751]">
                       Live Preview
@@ -1141,9 +1161,9 @@ export function AdminLandingPagesView({
                   </div>
                 </div>
 
-                <div className="p-3 bg-[#EFEAE4] max-h-[76vh] overflow-y-auto flex justify-center">
+                <div className="p-3 bg-[#EFEAE4] flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain scroll-smooth touch-pan-y [-webkit-overflow-scrolling:touch] will-change-scroll">
                   <div
-                    className={`w-full transition-all overflow-hidden rounded-xl shadow-md border border-black/10 ${
+                    className={`w-full mx-auto h-fit transition-[max-width] overflow-hidden rounded-xl shadow-md border border-black/10 touch-pan-y ${
                       previewDevice === 'mobile' ? 'max-w-[375px]' : 'max-w-full'
                     }`}
                   >
@@ -1356,8 +1376,8 @@ export function AdminLandingPagesView({
                       )}
                     </div>
                     <div className="flex flex-wrap items-center gap-2 text-xs text-[#6E665F]">
-                      <span className="font-mono bg-[#FAF7F4] px-2 py-0.5 rounded border border-[#EAE1D8] text-[11px] truncate max-w-[300px]">
-                        {path}
+                      <span className="font-mono bg-[#FAF7F4] px-2 py-0.5 rounded border border-[#EAE1D8] text-[11px] truncate max-w-[340px]" title={url}>
+                        {url.replace(/^https?:\/\//i, '')}
                       </span>
                       <span className="text-[11px] text-[#7B736C]">
                         {page.blocks.length} section{page.blocks.length === 1 ? '' : 's'}

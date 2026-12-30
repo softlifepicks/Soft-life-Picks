@@ -1,4 +1,10 @@
-import type { LandingPageAbStat, LandingVariantKey } from '../types/landingPage';
+import type {
+  LandingDateRangeFilter,
+  LandingDateRangePreset,
+  LandingPageAbDailyStat,
+  LandingPageAbStat,
+  LandingVariantKey,
+} from '../types/landingPage';
 
 export interface AbTestMetricsSummary {
   viewsA: number;
@@ -108,6 +114,128 @@ export function computeAbTestMetrics(stat?: Partial<LandingPageAbStat> | null): 
 export function formatPercent(value: number, digits = 1): string {
   if (!Number.isFinite(value)) return '0.0%';
   return `${value.toFixed(digits)}%`;
+}
+
+export function toUtcDateKey(input: Date | number | string = new Date()): string {
+  const date = input instanceof Date ? input : new Date(input);
+  if (Number.isNaN(date.getTime())) {
+    const now = new Date();
+    return `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}-${String(now.getUTCDate()).padStart(2, '0')}`;
+  }
+  const y = date.getUTCFullYear();
+  const m = String(date.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(date.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function extractTimestampMillis(value: unknown): number {
+  if (!value) return 0;
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (value instanceof Date) return value.getTime();
+  if (typeof value === 'object' && value !== null && 'toMillis' in value) {
+    const fn = (value as { toMillis?: () => number }).toMillis;
+    if (typeof fn === 'function') return fn();
+  }
+  if (typeof value === 'object' && value !== null && 'seconds' in value) {
+    const seconds = Number((value as { seconds?: unknown }).seconds);
+    if (Number.isFinite(seconds)) return seconds * 1000;
+  }
+  if (typeof value === 'string') {
+    const ms = Date.parse(value);
+    return Number.isNaN(ms) ? 0 : ms;
+  }
+  return 0;
+}
+
+export function presetToDateRange(preset: LandingDateRangePreset): LandingDateRangeFilter {
+  if (preset === 'all') {
+    return { preset: 'all', startDate: '', endDate: '' };
+  }
+  const days =
+    preset === '7d' ? 7 : preset === '14d' ? 14 : preset === '30d' ? 30 : preset === '90d' ? 90 : 30;
+  const end = new Date();
+  const start = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), end.getUTCDate()));
+  start.setUTCDate(start.getUTCDate() - (days - 1));
+  return {
+    preset,
+    startDate: toUtcDateKey(start),
+    endDate: toUtcDateKey(end),
+  };
+}
+
+export function isDateRangeActive(range?: LandingDateRangeFilter | null): boolean {
+  if (!range || range.preset === 'all') return false;
+  return Boolean(range.startDate || range.endDate);
+}
+
+export function isDateKeyInRange(dateKey: string, range?: LandingDateRangeFilter | null): boolean {
+  if (!isDateRangeActive(range) || !range) return true;
+  if (!dateKey) return false;
+  if (range.startDate && dateKey < range.startDate) return false;
+  if (range.endDate && dateKey > range.endDate) return false;
+  return true;
+}
+
+export function isTimestampInDateRange(
+  value: unknown,
+  range?: LandingDateRangeFilter | null
+): boolean {
+  if (!isDateRangeActive(range) || !range) return true;
+  const ms = extractTimestampMillis(value);
+  if (ms <= 0) return false;
+  const key = toUtcDateKey(ms);
+  return isDateKeyInRange(key, range);
+}
+
+function formatShortDate(dateKey: string): string {
+  const [y, m, d] = dateKey.split('-').map(Number);
+  if (!y || !m || !d) return dateKey;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    timeZone: 'UTC',
+  });
+}
+
+export function formatDateRangeLabel(range?: LandingDateRangeFilter | null): string {
+  if (!isDateRangeActive(range) || !range) return 'All time';
+  if (range.preset === '7d') return 'Last 7 days';
+  if (range.preset === '14d') return 'Last 14 days';
+  if (range.preset === '30d') return 'Last 30 days';
+  if (range.preset === '90d') return 'Last 90 days';
+  if (range.startDate && range.endDate) {
+    return `${formatShortDate(range.startDate)} – ${formatShortDate(range.endDate)}`;
+  }
+  if (range.startDate) return `From ${formatShortDate(range.startDate)}`;
+  if (range.endDate) return `Until ${formatShortDate(range.endDate)}`;
+  return 'All time';
+}
+
+export function aggregateDailyAbStats(
+  dailyStats: LandingPageAbDailyStat[],
+  range?: LandingDateRangeFilter | null,
+  slug = ''
+): LandingPageAbStat {
+  let viewsA = 0;
+  let conversionsA = 0;
+  let viewsB = 0;
+  let conversionsB = 0;
+  for (const row of dailyStats) {
+    if (!isDateKeyInRange(row.dateKey, range)) continue;
+    viewsA += Math.max(0, Math.floor(row.viewsA || 0));
+    conversionsA += Math.max(0, Math.floor(row.conversionsA || 0));
+    viewsB += Math.max(0, Math.floor(row.viewsB || 0));
+    conversionsB += Math.max(0, Math.floor(row.conversionsB || 0));
+  }
+  return {
+    id: slug,
+    slug,
+    viewsA,
+    conversionsA,
+    viewsB,
+    conversionsB,
+  };
 }
 
 export function buildVariantPageSnapshot(

@@ -3,6 +3,8 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
+  Cell,
+  LabelList,
   Legend,
   ResponsiveContainer,
   Tooltip,
@@ -20,13 +22,23 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { buildVariantPageSnapshot } from '../../lib/landingPageAbMath';
+import {
+  buildVariantPageSnapshot,
+  computeAbTestMetrics,
+  formatDateRangeLabel,
+  formatPercent,
+  isDateRangeActive,
+  isTimestampInDateRange,
+} from '../../lib/landingPageAbMath';
 import { LandingPageRenderer } from '../landing/LandingPageRenderer';
 import { ConfirmDialog } from './ConfirmDialog';
+import { LandingPageDateRangePicker } from './LandingPageDateRangePicker';
 import type {
+  LandingDateRangeFilter,
   LandingHeatmapDevice,
   LandingHeatmapDisplayMode,
   LandingPage,
+  LandingPageAbStat,
   LandingPageHeatmapClick,
   LandingVariantKey,
 } from '../../types/landingPage';
@@ -36,6 +48,9 @@ type DeviceFilter = 'all' | LandingHeatmapDevice;
 
 interface LandingPageHeatmapPanelProps {
   page: LandingPage;
+  stat?: LandingPageAbStat | null;
+  dateRange?: LandingDateRangeFilter;
+  onChangeDateRange?: (next: LandingDateRangeFilter) => void;
   clicks: LandingPageHeatmapClick[];
   loading: boolean;
   isNew: boolean;
@@ -52,11 +67,151 @@ interface LandingPageHeatmapPanelProps {
   onFilteredClicksChange?: (variantA: LandingPageHeatmapClick[], variantB: LandingPageHeatmapClick[]) => void;
 }
 
+interface CvrChartRow {
+  variant: LandingVariantKey;
+  name: string;
+  fullName: string;
+  cvr: number;
+  views: number;
+  conversions: number;
+  clicks: number;
+  fill: string;
+}
+
+function CvrComparisonTooltip({
+  active,
+  payload,
+}: {
+  active?: boolean;
+  payload?: Array<{ payload?: CvrChartRow }>;
+}) {
+  if (!active || !payload || !payload[0]?.payload) return null;
+  const row = payload[0].payload;
+  return (
+    <div className="bg-white border border-[#EAE1D8] rounded-xl px-3 py-2 shadow-sm text-[11px] space-y-1">
+      <div className="flex items-center gap-1.5 font-semibold text-[#34312F]">
+        <span
+          className="w-2 h-2 rounded-full shrink-0"
+          style={{ backgroundColor: row.fill }}
+        />
+        <span>
+          Var {row.variant}: {row.fullName}
+        </span>
+      </div>
+      <div className="text-[#34312F] font-semibold tabular-nums">
+        {row.cvr.toFixed(2)}% CVR
+      </div>
+      <div className="text-[#6E665F] tabular-nums">
+        {row.conversions.toLocaleString()} conversions / {row.views.toLocaleString()} visits
+      </div>
+      <div className="text-[#7B736C] tabular-nums">
+        {row.clicks.toLocaleString()} heatmap clicks
+      </div>
+    </div>
+  );
+}
+
+function VariantCvrBarChart({
+  data,
+  liftPercent,
+  confidencePercent,
+  totalViews,
+  heightClass = 'h-[170px]',
+}: {
+  data: CvrChartRow[];
+  liftPercent: number | null;
+  confidencePercent: number;
+  totalViews: number;
+  heightClass?: string;
+}) {
+  const maxCvr = Math.max(1, ...data.map((d) => d.cvr));
+  const yDomainMax = Math.ceil(maxCvr * 1.25);
+
+  return (
+    <div className="space-y-2 min-w-0">
+      <div className="flex flex-wrap items-center justify-between gap-1.5">
+        <h4 className="text-xs font-semibold text-[#34312F]">
+          Conversion Rate (A vs B)
+        </h4>
+        {totalViews > 0 ? (
+          <div className="flex items-center gap-1.5 text-[10px] tabular-nums">
+            {liftPercent !== null && (
+              <span
+                className={`px-1.5 py-0.5 rounded font-semibold ${
+                  liftPercent > 0
+                    ? 'bg-[#E9F3EC] text-[#2D5F36]'
+                    : liftPercent < 0
+                    ? 'bg-[#FDF2F2] text-[#9E3535]'
+                    : 'bg-[#F0ECE8] text-[#5E5751]'
+                }`}
+              >
+                {liftPercent > 0 ? '+' : ''}
+                {liftPercent.toFixed(1)}% lift
+              </span>
+            )}
+            <span className="text-[#7B736C]">
+              {confidencePercent.toFixed(0)}% conf.
+            </span>
+          </div>
+        ) : (
+          <span className="text-[10px] text-[#7B736C]">No visits yet</span>
+        )}
+      </div>
+
+      {totalViews === 0 ? (
+        <div
+          className={`${heightClass} w-full rounded-xl border border-dashed border-[#E2D8CE] bg-[#FAF7F4] flex flex-col items-center justify-center text-center px-3`}
+        >
+          <p className="text-[11px] font-medium text-[#5E5751]">
+            Waiting for A/B visitor traffic
+          </p>
+          <p className="text-[10px] text-[#7B736C] mt-0.5">
+            Conversion rates contrast automatically once visits arrive.
+          </p>
+        </div>
+      ) : (
+        <div className={`${heightClass} w-full`}>
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart data={data} margin={{ top: 18, right: 8, left: -18, bottom: 0 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#EFEAE4" vertical={false} />
+              <XAxis
+                dataKey="name"
+                tick={{ fontSize: 10, fill: '#5E5751' }}
+                axisLine={false}
+                tickLine={false}
+              />
+              <YAxis
+                domain={[0, yDomainMax]}
+                tickFormatter={(v) => `${v}%`}
+                tick={{ fontSize: 10, fill: '#7B736C' }}
+                axisLine={false}
+                tickLine={false}
+              />
+              <Tooltip content={<CvrComparisonTooltip />} cursor={{ fill: '#F5F0EB', opacity: 0.6 }} />
+              <Bar dataKey="cvr" radius={[6, 6, 0, 0]} maxBarSize={48}>
+                {data.map((entry) => (
+                  <Cell key={entry.variant} fill={entry.fill} />
+                ))}
+                <LabelList
+                  dataKey="cvr"
+                  position="top"
+                  formatter={(v: unknown) => `${Number(v ?? 0).toFixed(1)}%`}
+                  style={{ fontSize: 10, fontWeight: 600, fill: '#34312F' }}
+                />
+              </Bar>
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+      )}
+    </div>
+  );
+}
+
 const DEPTH_BANDS = [
-  { key: 'fold', label: '0–25% Top', min: 0, max: 25 },
+  { key: 'fold', label: 'Top', min: 0, max: 25 },
   { key: 'upper', label: '25–50%', min: 25, max: 50 },
   { key: 'lower', label: '50–75%', min: 50, max: 75 },
-  { key: 'bottom', label: '75–100%', min: 75, max: 101 },
+  { key: 'bottom', label: 'Bottom', min: 75, max: 101 },
 ];
 
 function formatBlockTypeLabel(type: string): string {
@@ -88,6 +243,9 @@ function formatBlockTypeLabel(type: string): string {
 
 export function LandingPageHeatmapPanel({
   page,
+  stat = null,
+  dateRange,
+  onChangeDateRange,
   clicks,
   loading,
   isNew,
@@ -111,9 +269,11 @@ export function LandingPageHeatmapPanel({
   const [clearing, setClearing] = useState(false);
 
   const ab = page.abTest;
+  const dateFilterActive = isDateRangeActive(dateRange);
 
   const filteredAll = useMemo(() => {
     return clicks.filter((click) => {
+      if (!isTimestampInDateRange(click.createdAt, dateRange)) return false;
       if (deviceFilter !== 'all' && click.device !== deviceFilter) return false;
       if (
         targetFilter === 'interactive' &&
@@ -124,7 +284,7 @@ export function LandingPageHeatmapPanel({
       }
       return true;
     });
-  }, [clicks, deviceFilter, targetFilter]);
+  }, [clicks, dateRange, deviceFilter, targetFilter]);
 
   const clicksA = useMemo(
     () => filteredAll.filter((c) => c.variant === 'A'),
@@ -156,6 +316,35 @@ export function LandingPageHeatmapPanel({
     const ctaCount = activeClicks.filter((c) => c.targetKind === 'cta').length;
     return (ctaCount / activeClicks.length) * 100;
   }, [activeClicks]);
+
+  const abMetrics = useMemo(() => computeAbTestMetrics(stat), [stat]);
+
+  const cvrComparisonData = useMemo<CvrChartRow[]>(() => {
+    const labelA = ab?.labelA || 'Control';
+    const labelB = ab?.labelB || 'Challenger';
+    return [
+      {
+        variant: 'A',
+        name: `Var A`,
+        fullName: labelA,
+        cvr: Number(abMetrics.cvrA.toFixed(2)),
+        views: abMetrics.viewsA,
+        conversions: abMetrics.conversionsA,
+        clicks: clicksA.length,
+        fill: '#34312F',
+      },
+      {
+        variant: 'B',
+        name: `Var B`,
+        fullName: labelB,
+        cvr: Number(abMetrics.cvrB.toFixed(2)),
+        views: abMetrics.viewsB,
+        conversions: abMetrics.conversionsB,
+        clicks: clicksB.length,
+        fill: '#A56572',
+      },
+    ];
+  }, [ab?.labelA, ab?.labelB, abMetrics, clicksA.length, clicksB.length]);
 
   const depthChartData = useMemo(() => {
     return DEPTH_BANDS.map((band) => {
@@ -222,6 +411,7 @@ export function LandingPageHeatmapPanel({
             </h3>
             <span className="text-[11px] text-[#7B736C] tabular-nums">
               {clicksA.length} A · {clicksB.length} B clicks
+              {dateFilterActive ? ` · ${formatDateRangeLabel(dateRange)}` : ''}
             </span>
           </div>
           <p className="text-[11px] text-[#6E665F]">
@@ -421,14 +611,22 @@ export function LandingPageHeatmapPanel({
           Loading recorded click hotspots…
         </div>
       ) : filteredAll.length === 0 ? (
-        <div className="py-7 px-4 text-center border-t border-[#EAE1D8] space-y-1.5">
-          <MousePointerClick className="w-5 h-5 text-[#A56572] mx-auto opacity-80" />
-          <p className="text-xs font-medium text-[#34312F]">
-            No clicks recorded for these filters yet
-          </p>
-          <p className="text-[11px] text-[#6E665F] max-w-sm mx-auto leading-relaxed">
-            Once visitors click anywhere on your published A/B test link, interaction hotspots appear automatically here and across the live page preview. Staff previews are excluded.
-          </p>
+        <div className="pt-4 border-t border-[#EAE1D8] space-y-4">
+          <VariantCvrBarChart
+            data={cvrComparisonData}
+            liftPercent={abMetrics.liftPercent}
+            confidencePercent={abMetrics.confidencePercent}
+            totalViews={abMetrics.totalViews}
+          />
+          <div className="py-6 px-4 text-center rounded-xl border border-dashed border-[#E2D8CE] bg-[#FAF7F4] space-y-1.5">
+            <MousePointerClick className="w-5 h-5 text-[#A56572] mx-auto opacity-80" />
+            <p className="text-xs font-medium text-[#34312F]">
+              No clicks recorded for these filters yet
+            </p>
+            <p className="text-[11px] text-[#6E665F] max-w-sm mx-auto leading-relaxed">
+              Once visitors click anywhere on your published A/B test link, interaction hotspots appear automatically here and across the live page preview. Staff previews are excluded.
+            </p>
+          </div>
         </div>
       ) : (
         <div className="pt-3 border-t border-[#EAE1D8] space-y-5">
@@ -517,56 +715,69 @@ export function LandingPageHeatmapPanel({
             </div>
           )}
 
-          {/* Click Depth Distribution Comparison (A vs B) */}
-          <div className="space-y-2">
-            <h4 className="text-xs font-semibold text-[#34312F]">
-              Scroll Depth Click Distribution (A vs B)
-            </h4>
-            <div className="h-[170px] w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={depthChartData} margin={{ top: 6, right: 8, left: -16, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#EFEAE4" vertical={false} />
-                  <XAxis
-                    dataKey="zone"
-                    tick={{ fontSize: 10, fill: '#5E5751' }}
-                    axisLine={false}
-                    tickLine={false}
-                  />
-                  <YAxis
-                    tickFormatter={(v) => `${v}%`}
-                    tick={{ fontSize: 10, fill: '#7B736C' }}
-                    axisLine={false}
-                    tickLine={false}
-                  />
-                  <Tooltip
-                    formatter={(value: unknown, name: unknown) => [
-                      `${Number(value || 0).toFixed(1)}%`,
-                      String(name),
-                    ]}
-                    contentStyle={{
-                      backgroundColor: '#FFFFFF',
-                      borderColor: '#EAE1D8',
-                      borderRadius: '10px',
-                      fontSize: '11px',
-                    }}
-                  />
-                  <Legend wrapperStyle={{ fontSize: '11px' }} />
-                  <Bar
-                    dataKey="aPct"
-                    name={ab?.labelA || 'Variation A'}
-                    fill="#34312F"
-                    radius={[4, 4, 0, 0]}
-                    maxBarSize={26}
-                  />
-                  <Bar
-                    dataKey="bPct"
-                    name={ab?.labelB || 'Variation B'}
-                    fill="#A56572"
-                    radius={[4, 4, 0, 0]}
-                    maxBarSize={26}
-                  />
-                </BarChart>
-              </ResponsiveContainer>
+          {/* Comparative Charts: Conversion Rate alongside Scroll Depth Distribution */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+            <VariantCvrBarChart
+              data={cvrComparisonData}
+              liftPercent={abMetrics.liftPercent}
+              confidencePercent={abMetrics.confidencePercent}
+              totalViews={abMetrics.totalViews}
+              heightClass="h-[175px]"
+            />
+
+            <div className="space-y-2 min-w-0">
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="text-xs font-semibold text-[#34312F]">
+                  Scroll Depth Clicks (A vs B)
+                </h4>
+                <span className="text-[10px] text-[#7B736C]">% of clicks</span>
+              </div>
+              <div className="h-[175px] w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={depthChartData} margin={{ top: 10, right: 6, left: -20, bottom: 0 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#EFEAE4" vertical={false} />
+                    <XAxis
+                      dataKey="zone"
+                      tick={{ fontSize: 10, fill: '#5E5751' }}
+                      axisLine={false}
+                      tickLine={false}
+                    />
+                    <YAxis
+                      tickFormatter={(v) => `${v}%`}
+                      tick={{ fontSize: 10, fill: '#7B736C' }}
+                      axisLine={false}
+                      tickLine={false}
+                    />
+                    <Tooltip
+                      formatter={(value: unknown, name: unknown) => [
+                        `${Number(value || 0).toFixed(1)}%`,
+                        String(name),
+                      ]}
+                      contentStyle={{
+                        backgroundColor: '#FFFFFF',
+                        borderColor: '#EAE1D8',
+                        borderRadius: '10px',
+                        fontSize: '11px',
+                      }}
+                    />
+                    <Legend wrapperStyle={{ fontSize: '10px' }} />
+                    <Bar
+                      dataKey="aPct"
+                      name="Var A"
+                      fill="#34312F"
+                      radius={[4, 4, 0, 0]}
+                      maxBarSize={20}
+                    />
+                    <Bar
+                      dataKey="bPct"
+                      name="Var B"
+                      fill="#A56572"
+                      radius={[4, 4, 0, 0]}
+                      maxBarSize={20}
+                    />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
             </div>
           </div>
 
@@ -600,11 +811,19 @@ export function LandingPageHeatmapPanel({
                   Side-by-Side Heatmap Comparison
                 </h2>
                 <p className="text-[11px] text-[#6E665F]">
-                  {page.title} · {clicksA.length} A clicks · {clicksB.length} B clicks
+                  {page.title} · {clicksA.length} A clicks · {clicksB.length} B clicks ·{' '}
+                  {formatDateRangeLabel(dateRange)}
                 </p>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
+                {dateRange && onChangeDateRange && (
+                  <LandingPageDateRangePicker
+                    compact
+                    value={dateRange}
+                    onChange={onChangeDateRange}
+                  />
+                )}
                 <div className="inline-flex items-center gap-0.5 p-0.5 bg-[#F5F0EB] rounded-lg">
                   {(['heat', 'pins', 'both'] as const).map((m) => (
                     <button
@@ -660,8 +879,76 @@ export function LandingPageHeatmapPanel({
               </div>
             </div>
 
-            {/* Dual Canvas Viewports */}
-            <div className="flex-1 overflow-y-auto p-5 grid grid-cols-1 lg:grid-cols-2 gap-5">
+            {/* Dual Canvas Viewports + Comparative Analytics Strip */}
+            <div className="flex-1 overflow-y-auto p-5 space-y-5">
+              {/* Comparative Conversion Rate & Scroll Depth Charts */}
+              <div className="bg-white border border-[#EAE1D8] rounded-xl p-4 grid grid-cols-1 lg:grid-cols-2 gap-5">
+                <VariantCvrBarChart
+                  data={cvrComparisonData}
+                  liftPercent={abMetrics.liftPercent}
+                  confidencePercent={abMetrics.confidencePercent}
+                  totalViews={abMetrics.totalViews}
+                  heightClass="h-[180px]"
+                />
+                <div className="space-y-2 min-w-0">
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 className="text-xs font-semibold text-[#34312F]">
+                      Scroll Depth Clicks (A vs B)
+                    </h4>
+                    <span className="text-[10px] text-[#7B736C] tabular-nums">
+                      {clicksA.length} A · {clicksB.length} B clicks
+                    </span>
+                  </div>
+                  <div className="h-[180px] w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={depthChartData} margin={{ top: 12, right: 8, left: -16, bottom: 0 }}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#EFEAE4" vertical={false} />
+                        <XAxis
+                          dataKey="zone"
+                          tick={{ fontSize: 10, fill: '#5E5751' }}
+                          axisLine={false}
+                          tickLine={false}
+                        />
+                        <YAxis
+                          tickFormatter={(v) => `${v}%`}
+                          tick={{ fontSize: 10, fill: '#7B736C' }}
+                          axisLine={false}
+                          tickLine={false}
+                        />
+                        <Tooltip
+                          formatter={(value: unknown, name: unknown) => [
+                            `${Number(value || 0).toFixed(1)}%`,
+                            String(name),
+                          ]}
+                          contentStyle={{
+                            backgroundColor: '#FFFFFF',
+                            borderColor: '#EAE1D8',
+                            borderRadius: '10px',
+                            fontSize: '11px',
+                          }}
+                        />
+                        <Legend wrapperStyle={{ fontSize: '11px' }} />
+                        <Bar
+                          dataKey="aPct"
+                          name={ab?.labelA || 'Variation A'}
+                          fill="#34312F"
+                          radius={[4, 4, 0, 0]}
+                          maxBarSize={28}
+                        />
+                        <Bar
+                          dataKey="bPct"
+                          name={ab?.labelB || 'Variation B'}
+                          fill="#A56572"
+                          radius={[4, 4, 0, 0]}
+                          maxBarSize={28}
+                        />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
               {/* Variation A Pane */}
               <div className="flex flex-col space-y-2">
                 <div className="flex items-center justify-between text-xs px-1">
@@ -669,7 +956,7 @@ export function LandingPageHeatmapPanel({
                     Variation A · {ab?.labelA || 'Control'}
                   </span>
                   <span className="text-[#6E665F] tabular-nums">
-                    {clicksA.length} clicks
+                    {formatPercent(abMetrics.cvrA)} CVR · {clicksA.length} clicks
                   </span>
                 </div>
                 <div className="flex-1 bg-[#EFEAE4] rounded-xl p-3 flex justify-center border border-[#E2D8CE]">
@@ -700,7 +987,7 @@ export function LandingPageHeatmapPanel({
                     Variation B · {ab?.labelB || 'Challenger'}
                   </span>
                   <span className="text-[#6E665F] tabular-nums">
-                    {clicksB.length} clicks
+                    {formatPercent(abMetrics.cvrB)} CVR · {clicksB.length} clicks
                   </span>
                 </div>
                 <div className="flex-1 bg-[#EFEAE4] rounded-xl p-3 flex justify-center border border-[#E2D8CE]">
@@ -722,6 +1009,7 @@ export function LandingPageHeatmapPanel({
                     />
                   </div>
                 </div>
+              </div>
               </div>
             </div>
           </div>

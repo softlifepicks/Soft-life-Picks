@@ -171,6 +171,28 @@ export interface LandingPageAbStat {
   updatedAt?: unknown;
 }
 
+export interface LandingPageAbDailyStat {
+  id: string;
+  slug: string;
+  /** UTC date key in YYYY-MM-DD format. */
+  dateKey: string;
+  viewsA: number;
+  conversionsA: number;
+  viewsB: number;
+  conversionsB: number;
+  updatedAt?: unknown;
+}
+
+export type LandingDateRangePreset = 'all' | '7d' | '14d' | '30d' | '90d' | 'custom';
+
+export interface LandingDateRangeFilter {
+  preset: LandingDateRangePreset;
+  /** Inclusive start date in YYYY-MM-DD format (empty when unbounded). */
+  startDate: string;
+  /** Inclusive end date in YYYY-MM-DD format (empty when unbounded). */
+  endDate: string;
+}
+
 export type LandingHeatmapBlockType = LandingBlockType | 'footer' | 'other';
 export type LandingHeatmapTargetKind = 'cta' | 'link' | 'image' | 'content';
 export type LandingHeatmapDevice = 'desktop' | 'mobile';

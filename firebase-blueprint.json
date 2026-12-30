@@ -755,6 +755,22 @@
       },
       "required": ["id", "slug", "viewsA", "conversionsA", "viewsB", "conversionsB", "updatedAt"]
     },
+    "LandingPageAbDailyStat": {
+      "title": "LandingPageAbDailyStat",
+      "description": "Anonymous daily rollup counters for landing page A/B tests keyed by slug__YYYY-MM-DD (strict +1 public increments on published pages, admin/editor list and reset).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 13, "maxLength": 172, "pattern": "^[a-z0-9\\-]+__[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$" },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-z0-9\\-]+$" },
+        "dateKey": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$" },
+        "viewsA": { "type": "number" },
+        "conversionsA": { "type": "number" },
+        "viewsB": { "type": "number" },
+        "conversionsB": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "slug", "dateKey", "viewsA", "conversionsA", "viewsB", "conversionsB", "updatedAt"]
+    },
     "LandingPageHeatmapClick": {
       "title": "LandingPageHeatmapClick",
       "description": "Anonymous visitor click coordinate event for landing page A/B heatmap visualization (public create on published pages only, strictly admin/editor read and delete, immutable).",
@@ -917,6 +933,10 @@
     "/landingPageAbStats/{slug}": {
       "schema": { "$ref": "#/entities/LandingPageAbStat" },
       "description": "Anonymous A/B test view and conversion counters per landing page slug (strict +1 increments, no public list)."
+    },
+    "/landingPageAbDailyStats/{statId}": {
+      "schema": { "$ref": "#/entities/LandingPageAbDailyStat" },
+      "description": "Anonymous daily A/B test view and conversion rollups keyed by slug__YYYY-MM-DD for date-range filtering."
     },
     "/landingPageHeatmapClicks/{clickId}": {
       "schema": { "$ref": "#/entities/LandingPageHeatmapClick" },

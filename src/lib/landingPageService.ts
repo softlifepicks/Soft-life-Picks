@@ -51,6 +51,20 @@ export function normalizeLandingSlug(input: string): string {
   return slugify(input).slice(0, 120);
 }
 
+/**
+ * Allows typing hyphens and spaces smoothly in a slug input without stripping
+ * trailing hyphens before the user finishes typing the next word.
+ */
+export function sanitizeSlugDraft(input: string): string {
+  return input
+    .toLowerCase()
+    .replace(/[\s_]+/g, '-')
+    .replace(/[^a-z0-9-]/g, '')
+    .replace(/-{2,}/g, '-')
+    .replace(/^-+/, '')
+    .slice(0, 120);
+}
+
 export function isValidLandingSlug(slug: string): boolean {
   return slug.length >= 1 && slug.length <= 160 && /^[a-z0-9-]+$/.test(slug);
 }
@@ -794,6 +808,27 @@ export async function saveLandingPage(
         batch.delete(oldRef);
       }
       await batch.commit();
+
+      // Best-effort carry over aggregate view/click stats so renaming does not zero analytics.
+      try {
+        const oldStatRef = doc(db, 'landingPageAbStats', normalizedOldSlug);
+        const oldStatSnap = await getDoc(oldStatRef);
+        if (oldStatSnap.exists()) {
+          const oldStat = oldStatSnap.data() as Partial<LandingPageAbStat>;
+          await setDoc(doc(db, 'landingPageAbStats', cleanSlug), {
+            id: cleanSlug,
+            slug: cleanSlug,
+            viewsA: oldStat.viewsA || 0,
+            conversionsA: oldStat.conversionsA || 0,
+            viewsB: oldStat.viewsB || 0,
+            conversionsB: oldStat.conversionsB || 0,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } catch {
+        // Non-blocking if stats doc does not exist or rules restrict copy
+      }
+
       await logActivity(
         'renamed landing page URL',
         'landing-page',
@@ -839,6 +874,51 @@ export async function saveLandingPage(
       `landingPages/${cleanSlug}`
     );
   }
+}
+
+export async function renameLandingPageSlug(
+  page: LandingPage,
+  rawNewSlug: string
+): Promise<LandingPage> {
+  const newSlug = normalizeLandingSlug(rawNewSlug);
+  if (!isValidLandingSlug(newSlug)) {
+    throw new Error('Please enter a valid URL slug (letters, numbers, and hyphens only).');
+  }
+  const oldSlug = normalizeLandingSlug(page.slug);
+  if (newSlug === oldSlug) {
+    return page;
+  }
+  return saveLandingPage(
+    { ...page, id: newSlug, slug: newSlug },
+    { isNew: false, originalSlug: oldSlug }
+  );
+}
+
+export async function cloneLandingPageWithSlug(
+  page: LandingPage,
+  rawNewSlug: string,
+  options?: { status?: LandingPageStatus }
+): Promise<LandingPage> {
+  const newSlug = normalizeLandingSlug(rawNewSlug);
+  if (!isValidLandingSlug(newSlug)) {
+    throw new Error('Please enter a valid URL slug (letters, numbers, and hyphens only).');
+  }
+  return saveLandingPage(
+    {
+      ...page,
+      id: newSlug,
+      slug: newSlug,
+      status: options?.status ?? 'draft',
+      blocks: cloneBlocksWithFreshIds(page.blocks),
+      abTest: page.abTest
+        ? {
+            ...page.abTest,
+            blocksB: cloneBlocksWithFreshIds(page.abTest.blocksB),
+          }
+        : undefined,
+    },
+    { isNew: true }
+  );
 }
 
 export async function toggleLandingPageStatus(

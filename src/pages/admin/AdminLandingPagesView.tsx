@@ -29,12 +29,16 @@ import {
   Trash2,
   Undo2,
   UnfoldVertical,
+  Wand2,
+  X,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import {
   buildLandingPagePath,
   buildLandingPageUrl,
+  checkLandingSlugAvailable,
   clearLandingPageHeatmapClicks,
+  cloneLandingPageWithSlug,
   createDefaultLandingBlock,
   createEmptyLandingPage,
   deleteLandingPage,
@@ -47,7 +51,9 @@ import {
   makeBlockId,
   MAX_LANDING_BLOCKS,
   normalizeLandingSlug,
+  renameLandingPageSlug,
   resetLandingPageAbStats,
+  sanitizeSlugDraft,
   saveLandingPage,
   toggleLandingPageStatus,
 } from '../../lib/landingPageService';
@@ -152,12 +158,26 @@ export function AdminLandingPagesView({
   const [isNew, setIsNew] = useState(false);
   const [originalSlug, setOriginalSlug] = useState('');
   const [slugTouched, setSlugTouched] = useState(false);
+  const [slugDraft, setSlugDraft] = useState('');
+  const [slugAvailability, setSlugAvailability] = useState<'idle' | 'checking' | 'available' | 'taken'>('idle');
   const [editorTab, setEditorTab] = useState<EditorTab>('content');
   const [showPreview, setShowPreview] = useState(true);
   const [previewDevice, setPreviewDevice] = useState<'desktop' | 'tablet' | 'mobile'>('desktop');
   const [saving, setSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [addBlockOpen, setAddBlockOpen] = useState(false);
+
+  // Inline list card URL slug editor ("edit" = rename existing URL, "new" = clone to a new URL slug)
+  const [inlineSlugState, setInlineSlugState] = useState<{
+    sourceSlug: string;
+    mode: 'edit' | 'new';
+    draft: string;
+    busy: boolean;
+    error: string | null;
+    availability: 'idle' | 'checking' | 'available' | 'taken';
+  } | null>(null);
+  const [listNotice, setListNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const settingsSlugInputRef = useRef<HTMLInputElement | null>(null);
 
   // Editor history, unsaved guard, section selection & drag-and-drop state
   const [savedSnapshot, setSavedSnapshot] = useState<string>('');
@@ -382,6 +402,8 @@ export function AdminLandingPagesView({
     setIsNew(true);
     setOriginalSlug('');
     setSlugTouched(false);
+    setSlugDraft(fresh.slug);
+    setSlugAvailability('idle');
     setEditorTab('content');
     setActiveVariant('A');
     setSaveMessage(null);
@@ -399,6 +421,8 @@ export function AdminLandingPagesView({
     setIsNew(false);
     setOriginalSlug(page.slug);
     setSlugTouched(true);
+    setSlugDraft(page.slug);
+    setSlugAvailability('idle');
     setEditorTab('content');
     setActiveVariant('A');
     setSaveMessage(null);
@@ -429,6 +453,8 @@ export function AdminLandingPagesView({
     setIsNew(true);
     setOriginalSlug('');
     setSlugTouched(true);
+    setSlugDraft(copySlug);
+    setSlugAvailability('idle');
     setEditorTab('settings');
     setSaveMessage({
       type: 'ok',
@@ -441,7 +467,13 @@ export function AdminLandingPagesView({
     setSaving(true);
     setSaveMessage(null);
     try {
-      const target: LandingPage = nextStatus ? { ...editing, status: nextStatus } : editing;
+      const cleanSlug = normalizeLandingSlug(slugDraft || editing.slug || editing.title);
+      const target: LandingPage = {
+        ...editing,
+        slug: cleanSlug,
+        id: cleanSlug,
+        ...(nextStatus ? { status: nextStatus } : {}),
+      };
       const saved = await saveLandingPage(target, {
         isNew,
         originalSlug: isNew ? undefined : originalSlug,
@@ -450,6 +482,8 @@ export function AdminLandingPagesView({
       setSavedSnapshot(JSON.stringify(saved));
       setIsNew(false);
       setOriginalSlug(saved.slug);
+      setSlugDraft(saved.slug);
+      setSlugAvailability('idle');
       setSlugTouched(true);
       await loadPages();
       setSaveMessage({
@@ -469,6 +503,129 @@ export function AdminLandingPagesView({
     }
   };
   handleSaveRef.current = handleSave;
+
+  // Debounced live availability check for Editor slug field
+  useEffect(() => {
+    if (!editing) return;
+    const clean = normalizeLandingSlug(slugDraft);
+    if (!clean) {
+      setSlugAvailability('idle');
+      return;
+    }
+    if (!isNew && originalSlug && clean === normalizeLandingSlug(originalSlug)) {
+      setSlugAvailability('idle');
+      return;
+    }
+    let cancelled = false;
+    setSlugAvailability('checking');
+    const timer = window.setTimeout(() => {
+      void checkLandingSlugAvailable(clean, isNew ? undefined : originalSlug).then((ok) => {
+        if (!cancelled) setSlugAvailability(ok ? 'available' : 'taken');
+      });
+    }, 300);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [slugDraft, editing, isNew, originalSlug]);
+
+  // Debounced live availability check for Inline List Card slug editor
+  const inlineSourceSlug = inlineSlugState?.sourceSlug || '';
+  const inlineMode = inlineSlugState?.mode || 'edit';
+  const inlineDraft = inlineSlugState?.draft || '';
+  useEffect(() => {
+    if (!inlineSourceSlug) return;
+    const clean = normalizeLandingSlug(inlineDraft);
+    if (!clean) {
+      setInlineSlugState((prev) => (prev ? { ...prev, availability: 'idle' } : prev));
+      return;
+    }
+    if (inlineMode === 'edit' && clean === normalizeLandingSlug(inlineSourceSlug)) {
+      setInlineSlugState((prev) => (prev ? { ...prev, availability: 'idle' } : prev));
+      return;
+    }
+    let cancelled = false;
+    setInlineSlugState((prev) => (prev ? { ...prev, availability: 'checking' } : prev));
+    const timer = window.setTimeout(() => {
+      void checkLandingSlugAvailable(
+        clean,
+        inlineMode === 'edit' ? inlineSourceSlug : undefined
+      ).then((ok) => {
+        if (!cancelled) {
+          setInlineSlugState((prev) =>
+            prev ? { ...prev, availability: ok ? 'available' : 'taken' } : prev
+          );
+        }
+      });
+    }, 280);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [inlineSourceSlug, inlineMode, inlineDraft]);
+
+  const handleOpenInlineSlug = (page: LandingPage, mode: 'edit' | 'new') => {
+    const defaultDraft =
+      mode === 'edit'
+        ? page.slug
+        : normalizeLandingSlug(`${page.slug}-v2`);
+    setInlineSlugState({
+      sourceSlug: page.slug,
+      mode,
+      draft: defaultDraft,
+      busy: false,
+      error: null,
+      availability: 'idle',
+    });
+    setListNotice(null);
+  };
+
+  const handleSubmitInlineSlug = async (page: LandingPage) => {
+    if (!inlineSlugState || inlineSlugState.busy) return;
+    const clean = normalizeLandingSlug(inlineSlugState.draft);
+    if (!clean) {
+      setInlineSlugState((prev) =>
+        prev ? { ...prev, error: 'Please enter a URL slug (letters, numbers, and hyphens).' } : prev
+      );
+      return;
+    }
+    if (inlineSlugState.mode === 'edit' && clean === page.slug) {
+      setInlineSlugState(null);
+      return;
+    }
+    setInlineSlugState((prev) => (prev ? { ...prev, busy: true, error: null } : prev));
+    try {
+      if (inlineSlugState.mode === 'edit') {
+        const updated = await renameLandingPageSlug(page, clean);
+        await loadPages();
+        setInlineSlugState(null);
+        setListNotice({
+          type: 'ok',
+          text: `URL updated to ${buildLandingPageUrl(updated.slug)} (content & stats preserved).`,
+        });
+      } else {
+        const created = await cloneLandingPageWithSlug(page, clean, {
+          status: page.status,
+        });
+        await loadPages();
+        setInlineSlugState(null);
+        setListNotice({
+          type: 'ok',
+          text: `Created new URL ${buildLandingPageUrl(created.slug)} — original /lp/${page.slug} stays live.`,
+        });
+      }
+    } catch (err) {
+      setInlineSlugState((prev) =>
+        prev
+          ? {
+              ...prev,
+              busy: false,
+              error: err instanceof Error ? err.message : 'Could not update URL slug.',
+            }
+          : prev
+      );
+    }
+  };
 
   const handleQuickToggleStatus = async (page: LandingPage) => {
     const next: LandingPageStatus = page.status === 'published' ? 'draft' : 'published';
@@ -1396,8 +1553,8 @@ export function AdminLandingPagesView({
                   <p className="text-[11px] text-[#6E665F] leading-relaxed">
                     Shareable links always use your custom domain (<strong className="text-[#34312F]">softlifepicks.com</strong>) and stay hidden from navigation, homepage, search, and sitemaps with <code className="text-[10px] bg-white px-1 py-0.5 rounded border border-[#EAE1D8]">noindex, nofollow</code>. Use <strong>Open Page</strong> above to preview on your current host before publishing your domain.
                   </p>
-                  <div className="flex items-center gap-2">
-                    <code className="flex-1 px-3 py-2 rounded-lg bg-white border border-[#DFD5CA] text-[11px] text-[#34312F] truncate">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <code className="flex-1 min-w-[200px] px-3 py-2 rounded-lg bg-white border border-[#DFD5CA] text-[11px] text-[#34312F] truncate">
                       {shareUrl}
                     </code>
                     <button
@@ -1408,6 +1565,28 @@ export function AdminLandingPagesView({
                       {isCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                       {isCopied ? 'Copied' : 'Copy'}
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        settingsSlugInputRef.current?.focus();
+                        settingsSlugInputRef.current?.select();
+                      }}
+                      className="px-2.5 py-2 rounded-lg border border-[#DFD5CA] bg-white text-[#34312F] text-xs font-medium inline-flex items-center gap-1 shrink-0 cursor-pointer hover:bg-[#F5EFE9]"
+                    >
+                      <Pencil className="w-3 h-3" />
+                      Edit Slug
+                    </button>
+                    {!isNew && (
+                      <button
+                        type="button"
+                        onClick={() => handleDuplicate(editing)}
+                        title="Create a new URL slug with a copy of this page"
+                        className="px-2.5 py-2 rounded-lg border border-[#DFD5CA] bg-white text-[#34312F] text-xs font-medium inline-flex items-center gap-1 shrink-0 cursor-pointer hover:bg-[#F5EFE9]"
+                      >
+                        <Plus className="w-3 h-3" />
+                        New Slug
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -1420,13 +1599,17 @@ export function AdminLandingPagesView({
                     value={editing.title}
                     onChange={(e) => {
                       const nextTitle = e.target.value;
+                      const nextAutoSlug =
+                        isNew && !slugTouched
+                          ? normalizeLandingSlug(nextTitle) || editing.slug
+                          : editing.slug;
+                      if (isNew && !slugTouched) {
+                        setSlugDraft(nextAutoSlug);
+                      }
                       setEditing({
                         ...editing,
                         title: nextTitle,
-                        slug:
-                          isNew && !slugTouched
-                            ? normalizeLandingSlug(nextTitle) || editing.slug
-                            : editing.slug,
+                        slug: nextAutoSlug,
                       });
                     }}
                     maxLength={180}
@@ -1436,30 +1619,73 @@ export function AdminLandingPagesView({
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-medium text-[#5E5751] mb-1">
-                    Unique URL Slug
-                  </label>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label className="block text-[11px] font-medium text-[#5E5751]">
+                      Unique URL Slug
+                    </label>
+                    <div className="flex items-center gap-2">
+                      {slugAvailability === 'checking' && (
+                        <span className="text-[10px] text-[#7B736C] inline-flex items-center gap-1">
+                          <Loader2 className="w-3 h-3 animate-spin" /> Checking...
+                        </span>
+                      )}
+                      {slugAvailability === 'available' && (
+                        <span className="text-[10px] font-medium text-[#2D5F36] inline-flex items-center gap-1">
+                          <Check className="w-3 h-3" /> Available
+                        </span>
+                      )}
+                      {slugAvailability === 'taken' && (
+                        <span className="text-[10px] font-medium text-[#9E3535]">
+                          Already in use
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const generated = normalizeLandingSlug(editing.title);
+                          if (!generated) return;
+                          setSlugTouched(true);
+                          setSlugDraft(generated);
+                          setEditing({ ...editing, slug: generated });
+                        }}
+                        className="inline-flex items-center gap-1 text-[10px] font-medium text-[#A56572] hover:underline cursor-pointer"
+                      >
+                        <Wand2 className="w-3 h-3" />
+                        From Title
+                      </button>
+                    </div>
+                  </div>
                   <div className="flex items-center rounded-lg border border-[#DFD5CA] bg-white overflow-hidden focus-within:border-[#A56572]">
-                    <span className="px-2.5 py-2 text-xs text-[#7B736C] bg-[#FAF7F4] border-r border-[#EAE1D8] font-mono">
-                      /lp/
+                    <span className="px-2.5 py-2 text-xs text-[#7B736C] bg-[#FAF7F4] border-r border-[#EAE1D8] font-mono shrink-0">
+                      softlifepicks.com/lp/
                     </span>
                     <input
+                      ref={settingsSlugInputRef}
                       type="text"
-                      value={editing.slug}
+                      value={slugDraft}
                       onChange={(e) => {
                         setSlugTouched(true);
+                        const draft = sanitizeSlugDraft(e.target.value);
+                        setSlugDraft(draft);
                         setEditing({
                           ...editing,
-                          slug: normalizeLandingSlug(e.target.value),
+                          slug: normalizeLandingSlug(draft),
                         });
                       }}
+                      onBlur={() => {
+                        const clean = normalizeLandingSlug(slugDraft);
+                        if (clean) {
+                          setSlugDraft(clean);
+                          setEditing({ ...editing, slug: clean });
+                        }
+                      }}
                       placeholder="spring-skincare-edit"
-                      className="flex-1 px-3 py-2 text-xs font-mono text-[#34312F] focus:outline-none"
+                      className="flex-1 min-w-0 px-3 py-2 text-xs font-mono text-[#34312F] focus:outline-none"
                     />
                   </div>
-                  {!isNew && originalSlug && originalSlug !== editing.slug && (
+                  {!isNew && originalSlug && originalSlug !== editing.slug && editing.slug && (
                     <p className="mt-1 text-[11px] text-[#6B4F1D]">
-                      Saving will move this page from /lp/{originalSlug} to /lp/{editing.slug}. Previously shared links to the old URL will stop working.
+                      Saving will move this page from <span className="font-mono">/lp/{originalSlug}</span> to <span className="font-mono">/lp/{editing.slug}</span> (view/click totals are carried over). Use <strong>New Slug</strong> above if you want to keep both URLs live.
                     </p>
                   )}
                 </div>
@@ -1866,16 +2092,36 @@ export function AdminLandingPagesView({
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-3.5">
+          {listNotice && (
+            <div
+              className={`px-4 py-2.5 rounded-xl border text-xs flex items-center justify-between gap-2 ${
+                listNotice.type === 'ok'
+                  ? 'bg-[#EEF6F0] border-[#C6DEC9] text-[#2D5F36]'
+                  : 'bg-[#FDF2F2] border-[#F1D5D5] text-[#9E3535]'
+              }`}
+            >
+              <span>{listNotice.text}</span>
+              <button
+                type="button"
+                onClick={() => setListNotice(null)}
+                aria-label="Dismiss notice"
+                className="p-0.5 rounded hover:bg-black/5 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
           {filteredPages.map((page) => {
             const url = buildLandingPageUrl(page.slug);
             const path = buildLandingPagePath(page.slug);
             const copied = copiedSlug === page.slug;
+            const inlineActive = inlineSlugState?.sourceSlug === page.slug ? inlineSlugState : null;
             return (
               <div
                 key={page.slug}
                 className="bg-white border border-[#EAE1D8] rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:border-[#D3C6B8] transition-colors"
               >
-                <div className="flex items-start gap-3.5 min-w-0">
+                <div className="flex items-start gap-3.5 min-w-0 flex-1">
                   <div
                     className="w-11 h-11 rounded-xl border border-black/10 shrink-0 flex items-center justify-center"
                     style={{ backgroundColor: page.theme.bgColor }}
@@ -1885,7 +2131,7 @@ export function AdminLandingPagesView({
                       style={{ backgroundColor: page.theme.accentColor }}
                     />
                   </div>
-                  <div className="min-w-0 space-y-1">
+                  <div className="min-w-0 space-y-1 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <h3 className="font-serif text-lg font-semibold text-[#34312F] truncate">
                         {page.title}
@@ -1921,6 +2167,23 @@ export function AdminLandingPagesView({
                       <span className="font-mono bg-[#FAF7F4] px-2 py-0.5 rounded border border-[#EAE1D8] text-[11px] truncate max-w-[340px]" title={url}>
                         {url.replace(/^https?:\/\//i, '')}
                       </span>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenInlineSlug(page, 'edit')}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#DFD5CA] bg-white text-[10.5px] font-medium text-[#5E5751] hover:text-[#34312F] hover:bg-[#FAF7F4] cursor-pointer"
+                      >
+                        <Pencil className="w-2.5 h-2.5" />
+                        Edit URL
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenInlineSlug(page, 'new')}
+                        title="Create a new URL slug using a copy of this page"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#DFD5CA] bg-white text-[10.5px] font-medium text-[#5E5751] hover:text-[#34312F] hover:bg-[#FAF7F4] cursor-pointer"
+                      >
+                        <Plus className="w-2.5 h-2.5" />
+                        New Slug
+                      </button>
                       <span className="text-[11px] text-[#7B736C]">
                         {page.blocks.length} section{page.blocks.length === 1 ? '' : 's'}
                       </span>
@@ -1928,6 +2191,92 @@ export function AdminLandingPagesView({
                         {page.hideSiteChrome ? 'Standalone layout' : 'Includes site header/footer'}
                       </span>
                     </div>
+
+                    {inlineActive && (
+                      <div className="mt-2 p-3 rounded-xl bg-[#FAF7F4] border border-[#DFD5CA] space-y-2 max-w-xl">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-semibold text-[#34312F]">
+                            {inlineActive.mode === 'edit'
+                              ? 'Change URL Slug (moves this page)'
+                              : 'Add New URL Slug (keeps original live)'}
+                          </span>
+                          <div className="flex items-center gap-2 text-[10px]">
+                            {inlineActive.availability === 'checking' && (
+                              <span className="text-[#7B736C] inline-flex items-center gap-1">
+                                <Loader2 className="w-3 h-3 animate-spin" /> Checking...
+                              </span>
+                            )}
+                            {inlineActive.availability === 'available' && (
+                              <span className="text-[#2D5F36] font-medium inline-flex items-center gap-1">
+                                <Check className="w-3 h-3" /> Available
+                              </span>
+                            )}
+                            {inlineActive.availability === 'taken' && (
+                              <span className="text-[#9E3535] font-medium">Already in use</span>
+                            )}
+                          </div>
+                        </div>
+                        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                          <div className="flex items-center flex-1 min-w-0 rounded-lg border border-[#DFD5CA] bg-white overflow-hidden focus-within:border-[#A56572]">
+                            <span className="px-2 py-1.5 text-[11px] text-[#7B736C] bg-[#F5EFE9] border-r border-[#EAE1D8] font-mono shrink-0">
+                              /lp/
+                            </span>
+                            <input
+                              type="text"
+                              autoFocus
+                              value={inlineActive.draft}
+                              onChange={(e) =>
+                                setInlineSlugState((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        draft: sanitizeSlugDraft(e.target.value),
+                                        error: null,
+                                      }
+                                    : prev
+                                )
+                              }
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  void handleSubmitInlineSlug(page);
+                                } else if (e.key === 'Escape') {
+                                  setInlineSlugState(null);
+                                }
+                              }}
+                              placeholder="new-campaign-slug"
+                              className="flex-1 min-w-0 px-2.5 py-1.5 text-xs font-mono text-[#34312F] focus:outline-none"
+                            />
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              disabled={inlineActive.busy || inlineActive.availability === 'taken'}
+                              onClick={() => void handleSubmitInlineSlug(page)}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#34312F] text-white text-xs font-medium hover:bg-[#4B4643] disabled:opacity-50 cursor-pointer"
+                            >
+                              {inlineActive.busy ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <Check className="w-3 h-3" />
+                              )}
+                              {inlineActive.mode === 'edit' ? 'Save URL' : 'Create URL'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={inlineActive.busy}
+                              onClick={() => setInlineSlugState(null)}
+                              className="px-2.5 py-1.5 rounded-lg border border-[#DFD5CA] bg-white text-xs text-[#5E5751] hover:bg-[#F5EFE9] cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
+                        {inlineActive.error && (
+                          <p className="text-[11px] text-[#9E3535]">{inlineActive.error}</p>
+                        )}
+                      </div>
+                    )}
 
                     {/* Per-Page View, Click & Activity Strip */}
                     {(() => {

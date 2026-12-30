@@ -1253,7 +1253,10 @@ async function getCachedPublishedLandingPage(
   return decoded;
 }
 
-function buildSafeSsrSiteTagsHtml(docs: FirestoreDocument[]): {
+function buildSafeSsrSiteTagsHtml(
+  docs: FirestoreDocument[],
+  existingHtml = ''
+): {
   headHtml: string;
   bodyStartHtml: string;
 } {
@@ -1287,6 +1290,9 @@ function buildSafeSsrSiteTagsHtml(docs: FirestoreDocument[]): {
       gtagBootstrapped = true;
     } else if (type === 'gtm' && /^GTM-[A-Z0-9]{4,16}$/.test(rawVal.toUpperCase())) {
       const id = rawVal.toUpperCase();
+      if (existingHtml.includes(`gtm.js?id=${id}`)) {
+        continue;
+      }
       parts.push(
         `<script data-slp-ssr-tag="1" data-slp-gtm-id="${id}">(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src='https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);})(window,document,'script','dataLayer','${id}');</script>`
       );
@@ -5551,7 +5557,7 @@ async function startServer() {
               );
             }
 
-            const ssrTags = buildSafeSsrSiteTagsHtml(siteTags);
+            const ssrTags = buildSafeSsrSiteTagsHtml(siteTags, robotsHtml);
             if (ssrTags.headHtml) {
               extraHead.push(ssrTags.headHtml);
             }
@@ -6143,7 +6149,7 @@ async function startServer() {
             }" />`
           );
 
-        const ssrSiteTags = buildSafeSsrSiteTagsHtml(snapshot.siteTags);
+        const ssrSiteTags = buildSafeSsrSiteTagsHtml(snapshot.siteTags, outHtml);
         const extraTags = [
           `<meta property="og:url" content="${safeCanonical}" />`,
           ...profileMetaTags,

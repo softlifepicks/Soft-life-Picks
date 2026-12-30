@@ -15,6 +15,7 @@ import {
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import { logActivity } from './cmsService';
+import { sanitizeEditorialHtml } from './sanitizeHtml';
 import { isSafeHttpUrl, slugify } from './seo';
 import { toUtcDateKey } from './landingPageAbMath';
 import type {
@@ -143,6 +144,15 @@ export function createDefaultLandingBlock(type: LandingBlockType): LandingPageBl
         align: 'center',
         heading: 'Why We Chose These Favorites',
         body: 'Every recommendation on this page was selected for comfort, lasting quality, and effortless daily use.',
+      };
+    case 'article-body':
+      return {
+        id: makeBlockId('art'),
+        type: 'article-body',
+        heading: '',
+        width: 'narrow',
+        content:
+          '<h2>Why We Love This Pick</h2><p>Share your full editorial story, comparison notes, photos, tables, and affiliate links here — just like in the Product Review and Blog editor.</p>',
       };
     case 'image':
       return {
@@ -319,6 +329,15 @@ function sanitizeBlocks(blocks: LandingPageBlock[]): LandingPageBlock[] {
           id,
           heading: (block.heading || '').slice(0, 200),
           body: (block.body || '').slice(0, 4000),
+        };
+      case 'article-body':
+        return {
+          ...block,
+          id,
+          heading: (block.heading || '').slice(0, 200),
+          width:
+            block.width === 'standard' || block.width === 'wide' ? block.width : 'narrow',
+          content: sanitizeEditorialHtml(block.content || '').slice(0, 60000),
         };
       case 'image':
         return {
@@ -1059,6 +1078,7 @@ const MAX_HEATMAP_CLICKS_PER_SESSION = 25;
 const VALID_HEATMAP_BLOCK_TYPES = new Set<LandingHeatmapBlockType>([
   'hero',
   'text',
+  'article-body',
   'image',
   'product-grid',
   'features',

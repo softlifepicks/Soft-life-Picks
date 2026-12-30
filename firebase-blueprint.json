@@ -782,7 +782,7 @@
         "xPct": { "type": "number" },
         "yPct": { "type": "number" },
         "blockId": { "type": "string", "maxLength": 80 },
-        "blockType": { "type": "string", "enum": ["hero", "text", "image", "product-grid", "features", "testimonial", "faq", "cta", "divider", "footer", "other"] },
+        "blockType": { "type": "string", "enum": ["hero", "text", "article-body", "image", "product-grid", "features", "testimonial", "faq", "cta", "divider", "footer", "other"] },
         "blockX": { "type": "number" },
         "blockY": { "type": "number" },
         "targetKind": { "type": "string", "enum": ["cta", "link", "image", "content"] },

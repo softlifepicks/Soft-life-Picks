@@ -881,7 +881,7 @@ service cloud.firestore {
             ab.blocksB[0] is map
             && ('id' in ab.blocksB[0]) && ab.blocksB[0].id is string && ab.blocksB[0].id.size() >= 1 && ab.blocksB[0].id.size() <= 80
             && ('type' in ab.blocksB[0]) && ab.blocksB[0].type is string
-            && ab.blocksB[0].type in ['hero', 'text', 'image', 'product-grid', 'features', 'testimonial', 'faq', 'cta', 'divider']
+            && ab.blocksB[0].type in ['hero', 'text', 'article-body', 'image', 'product-grid', 'features', 'testimonial', 'faq', 'cta', 'divider']
           )
         );
     }
@@ -916,7 +916,7 @@ service cloud.firestore {
             data.blocks[0] is map
             && ('id' in data.blocks[0]) && data.blocks[0].id is string && data.blocks[0].id.size() >= 1 && data.blocks[0].id.size() <= 80
             && ('type' in data.blocks[0]) && data.blocks[0].type is string
-            && data.blocks[0].type in ['hero', 'text', 'image', 'product-grid', 'features', 'testimonial', 'faq', 'cta', 'divider']
+            && data.blocks[0].type in ['hero', 'text', 'article-body', 'image', 'product-grid', 'features', 'testimonial', 'faq', 'cta', 'divider']
           )
         )
         && (!('abTest' in data) || isValidLandingPageAbTest(data.abTest))
@@ -982,7 +982,7 @@ service cloud.firestore {
         && data.xPct is number && data.xPct >= 0 && data.xPct <= 100
         && data.yPct is number && data.yPct >= 0 && data.yPct <= 100
         && data.blockId is string && data.blockId.size() <= 80 && data.blockId.matches('^[a-zA-Z0-9_-]*$')
-        && data.blockType is string && data.blockType in ['hero', 'text', 'image', 'product-grid', 'features', 'testimonial', 'faq', 'cta', 'divider', 'footer', 'other']
+        && data.blockType is string && data.blockType in ['hero', 'text', 'article-body', 'image', 'product-grid', 'features', 'testimonial', 'faq', 'cta', 'divider', 'footer', 'other']
         && data.blockX is number && data.blockX >= 0 && data.blockX <= 100
         && data.blockY is number && data.blockY >= 0 && data.blockY <= 100
         && data.targetKind is string && data.targetKind in ['cta', 'link', 'image', 'content']

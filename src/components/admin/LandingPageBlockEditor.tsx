@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  FileText,
   GripVertical,
   HelpCircle,
   Image as ImageIcon,
@@ -28,6 +29,7 @@ import type {
   LandingProductCardItem,
 } from '../../types/landingPage';
 import { LandingPageImageInput } from './LandingPageImageInput';
+import { RichTextEditor } from './RichTextEditor';
 
 export const BLOCK_META: Record<
   LandingBlockType,
@@ -42,6 +44,11 @@ export const BLOCK_META: Record<
     label: 'Text Section',
     description: 'Editorial copy, story, or campaign overview',
     icon: Type,
+  },
+  'article-body': {
+    label: 'Article Body',
+    description: 'Rich editor with headings, images, tables & links',
+    icon: FileText,
   },
   image: {
     label: 'Feature Image',
@@ -243,6 +250,18 @@ export function LandingPageBlockEditor({
         return block.headline || 'Untitled hero';
       case 'text':
         return block.heading || block.body.slice(0, 48) || 'Text section';
+      case 'article-body': {
+        const plain = (block.content || '')
+          .replace(/<[^>]+>/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+        const words = plain ? plain.split(' ').length : 0;
+        return block.heading
+          ? `${block.heading} · ${words} word${words === 1 ? '' : 's'}`
+          : words > 0
+            ? `${words} word${words === 1 ? '' : 's'} of rich content`
+            : 'Rich article body';
+      }
       case 'image':
         return block.caption || (block.imageUrl ? 'Image added' : 'No image yet');
       case 'product-grid':
@@ -519,6 +538,69 @@ export function LandingPageBlockEditor({
                   maxLength={4000}
                   className="w-full px-3 py-2 text-xs bg-white border border-[#DFD5CA] rounded-lg focus:outline-none focus:border-[#A56572]"
                 />
+              </div>
+            </>
+          )}
+
+          {block.type === 'article-body' && (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-2">
+                  <label className="block text-[11px] font-medium text-[#5E5751] mb-1">
+                    Optional Section Heading
+                  </label>
+                  <input
+                    type="text"
+                    value={block.heading}
+                    onChange={(e) => onChange({ ...block, heading: e.target.value })}
+                    placeholder="Leave blank to start right with article body"
+                    maxLength={200}
+                    className="w-full px-3 py-1.5 text-xs bg-white border border-[#DFD5CA] rounded-lg focus:outline-none focus:border-[#A56572]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-[#5E5751] mb-1">
+                    Content Width
+                  </label>
+                  <select
+                    value={block.width}
+                    onChange={(e) =>
+                      onChange({
+                        ...block,
+                        width:
+                          e.target.value === 'standard' || e.target.value === 'wide'
+                            ? e.target.value
+                            : 'narrow',
+                      })
+                    }
+                    className="w-full px-3 py-1.5 text-xs bg-white border border-[#DFD5CA] rounded-lg focus:outline-none focus:border-[#A56572]"
+                  >
+                    <option value="narrow">Reading (Narrow)</option>
+                    <option value="standard">Standard</option>
+                    <option value="wide">Wide</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className="block text-[11px] uppercase tracking-[0.14em] font-medium text-[#7B736C] mb-1.5">
+                  Article Body
+                </label>
+                <RichTextEditor
+                  key={block.id}
+                  value={block.content}
+                  onChange={(content) => onChange({ ...block, content })}
+                  mediaItems={mediaItems}
+                  onMediaUploaded={
+                    onMediaUploaded
+                      ? async () => {
+                          await onMediaUploaded();
+                        }
+                      : undefined
+                  }
+                />
+                <p className="mt-2 text-[11px] text-[#7B736C]">
+                  Supports headings, bold/italic, lists, quotes, images, comparison tables, affiliate links, and HTML source editing.
+                </p>
               </div>
             </>
           )}

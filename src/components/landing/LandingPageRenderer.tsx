@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { ArrowRight, ChevronDown, ExternalLink, Quote, Sparkles } from 'lucide-react';
 import { trackAffiliateClick } from '../../lib/cmsService';
 import { sanitizeLandingUrl } from '../../lib/landingPageService';
+import { sanitizeEditorialHtml } from '../../lib/sanitizeHtml';
 import { LandingPageHeatmapCanvas } from './LandingPageHeatmapCanvas';
 import type {
   LandingButtonStyle,
@@ -488,6 +489,44 @@ export function LandingPageRenderer({
             </div>
           </section>
         );
+
+      case 'article-body': {
+        const safeHtml = sanitizeEditorialHtml(block.content || '');
+        if (!block.heading && !safeHtml.trim()) return null;
+        const articleWidthClass = forceCompact
+          ? 'max-w-full px-5'
+          : block.width === 'wide'
+            ? 'max-w-6xl mx-auto px-5 sm:px-8'
+            : block.width === 'standard'
+              ? 'max-w-4xl mx-auto px-5 sm:px-8'
+              : 'max-w-3xl mx-auto px-5 sm:px-8';
+        return (
+          <section
+            key={block.id}
+            data-lp-block-id={block.id}
+            data-lp-block-type="article-body"
+            className="py-8 sm:py-12"
+          >
+            <div className={articleWidthClass}>
+              {block.heading && (
+                <h2
+                  className={`${headingFont} ${forceCompact ? 'text-2xl' : 'text-2xl sm:text-3xl'} leading-tight mb-5`}
+                  style={{ color: theme.textColor }}
+                >
+                  {block.heading}
+                </h2>
+              )}
+              {safeHtml && (
+                <div
+                  className="editorial-prose"
+                  style={{ color: theme.textColor }}
+                  dangerouslySetInnerHTML={{ __html: safeHtml }}
+                />
+              )}
+            </div>
+          </section>
+        );
+      }
 
       case 'image': {
         const src = sanitizeLandingUrl(block.imageUrl);

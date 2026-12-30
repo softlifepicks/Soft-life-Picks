@@ -232,6 +232,8 @@ function formatBlockTypeLabel(type: string): string {
       return 'Image';
     case 'text':
       return 'Text';
+    case 'article-body':
+      return 'Article Body';
     case 'divider':
       return 'Divider';
     case 'footer':

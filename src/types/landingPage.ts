@@ -45,6 +45,14 @@ export interface LandingTextBlock {
   body: string;
 }
 
+export interface LandingArticleBodyBlock {
+  id: string;
+  type: 'article-body';
+  heading: string;
+  content: string;
+  width: 'narrow' | 'standard' | 'wide';
+}
+
 export interface LandingImageBlock {
   id: string;
   type: 'image';
@@ -135,6 +143,7 @@ export interface LandingDividerBlock {
 export type LandingPageBlock =
   | LandingHeroBlock
   | LandingTextBlock
+  | LandingArticleBodyBlock
   | LandingImageBlock
   | LandingProductGridBlock
   | LandingFeaturesBlock

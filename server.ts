@@ -1253,8 +1253,12 @@ async function getCachedPublishedLandingPage(
   return decoded;
 }
 
-function buildSafeSsrSiteTagsHtml(docs: FirestoreDocument[]): string {
+function buildSafeSsrSiteTagsHtml(docs: FirestoreDocument[]): {
+  headHtml: string;
+  bodyStartHtml: string;
+} {
   const parts: string[] = [];
+  const bodyParts: string[] = [];
   const ga4OrAdsIds: string[] = [];
   let gtagBootstrapped = false;
 
@@ -1270,24 +1274,24 @@ function buildSafeSsrSiteTagsHtml(docs: FirestoreDocument[]): string {
       const id = rawVal.toUpperCase();
       if (!ga4OrAdsIds.includes(id)) {
         ga4OrAdsIds.push(id);
-        parts.push(
-          `<script async src="https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(id)}" data-slp-ssr-tag="1" data-slp-gtag-src="${id}"></script>`
-        );
       }
       gtagBootstrapped = true;
-    } else if (type === 'google_ads' && /^AW-[0-9]{6,15}$/.test(rawVal.toUpperCase())) {
+    } else if (
+      type === 'google_ads' &&
+      /^(AW-[0-9]{6,15}|GT-[A-Z0-9]{4,20})$/.test(rawVal.toUpperCase())
+    ) {
       const id = rawVal.toUpperCase();
       if (!ga4OrAdsIds.includes(id)) {
         ga4OrAdsIds.push(id);
-        parts.push(
-          `<script async src="https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(id)}" data-slp-ssr-tag="1" data-slp-gtag-src="${id}"></script>`
-        );
       }
       gtagBootstrapped = true;
     } else if (type === 'gtm' && /^GTM-[A-Z0-9]{4,16}$/.test(rawVal.toUpperCase())) {
       const id = rawVal.toUpperCase();
       parts.push(
         `<script data-slp-ssr-tag="1" data-slp-gtm-id="${id}">(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src='https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);})(window,document,'script','dataLayer','${id}');</script>`
+      );
+      bodyParts.push(
+        `<noscript data-slp-ssr-tag="1"><iframe src="https://www.googletagmanager.com/ns.html?id=${encodeURIComponent(id)}" height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>`
       );
     } else if (type === 'meta_pixel' && /^[0-9]{8,22}$/.test(rawVal)) {
       parts.push(
@@ -1317,14 +1321,22 @@ function buildSafeSsrSiteTagsHtml(docs: FirestoreDocument[]): string {
     }
   }
 
+  // Load gtag.js ONCE and configure every GA4 / Google Ads ID through the single loader
   if (gtagBootstrapped && ga4OrAdsIds.length > 0) {
+    const primaryId = ga4OrAdsIds[0];
     const configCalls = ga4OrAdsIds.map((id) => `gtag('config','${id}');`).join('');
-    parts.push(
+    parts.unshift(
       `<script data-slp-ssr-tag="1">window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());${configCalls}</script>`
+    );
+    parts.unshift(
+      `<script async src="https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(primaryId)}" data-slp-ssr-tag="1" data-slp-gtag-src="${primaryId}"></script>`
     );
   }
 
-  return parts.join('\n    ');
+  return {
+    headHtml: parts.join('\n    '),
+    bodyStartHtml: bodyParts.join('\n    '),
+  };
 }
 
 const CANONICAL_SITE_URL = 'https://softlifepicks.com';
@@ -5539,14 +5551,20 @@ async function startServer() {
               );
             }
 
-            const ssrTagsHtml = buildSafeSsrSiteTagsHtml(siteTags);
-            if (ssrTagsHtml) {
-              extraHead.push(ssrTagsHtml);
+            const ssrTags = buildSafeSsrSiteTagsHtml(siteTags);
+            if (ssrTags.headHtml) {
+              extraHead.push(ssrTags.headHtml);
             }
             if (extraHead.length > 0) {
               robotsHtml = robotsHtml.replace(
                 '</head>',
                 `    ${extraHead.join('\n    ')}\n  </head>`
+              );
+            }
+            if (ssrTags.bodyStartHtml) {
+              robotsHtml = robotsHtml.replace(
+                /<body[^>]*>/i,
+                (match) => `${match}\n    ${ssrTags.bodyStartHtml}`
               );
             }
           }
@@ -6125,7 +6143,7 @@ async function startServer() {
             }" />`
           );
 
-        const ssrSiteTagsHtml = buildSafeSsrSiteTagsHtml(snapshot.siteTags);
+        const ssrSiteTags = buildSafeSsrSiteTagsHtml(snapshot.siteTags);
         const extraTags = [
           `<meta property="og:url" content="${safeCanonical}" />`,
           ...profileMetaTags,
@@ -6135,7 +6153,7 @@ async function startServer() {
                 `<meta name="twitter:image" content="${safeImg}" />`,
               ]
             : []),
-          ...(ssrSiteTagsHtml ? [ssrSiteTagsHtml] : []),
+          ...(ssrSiteTags.headHtml ? [ssrSiteTags.headHtml] : []),
         ].join('\n    ');
 
         if (ssrJsonLd) {
@@ -6147,6 +6165,12 @@ async function startServer() {
         }
 
         outHtml = outHtml.replace('</head>', `    ${extraTags}\n  </head>`);
+        if (ssrSiteTags.bodyStartHtml) {
+          outHtml = outHtml.replace(
+            /<body[^>]*>/i,
+            (match) => `${match}\n    ${ssrSiteTags.bodyStartHtml}`
+          );
+        }
         if (noIndex) {
           res.setHeader('X-Robots-Tag', 'noindex, nofollow');
         }

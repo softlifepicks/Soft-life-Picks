@@ -28,7 +28,7 @@ import {
   type SiteTag,
   type SiteTagType,
 } from '../../lib/siteTags';
-import { sendGa4TestHit } from '../SiteTagsInjector';
+import { verifyGoogleTagLive } from '../SiteTagsInjector';
 import { ConfirmDialog } from './ConfirmDialog';
 
 interface SeoTagsManagerTabProps {
@@ -307,11 +307,12 @@ export function SeoTagsManagerTab({
     }
   };
 
-  const handleTestGa4 = async (tag: SiteTag) => {
+  const handleTestTag = async (tag: SiteTag) => {
     if (testingId) return;
+    if (tag.type !== 'ga4' && tag.type !== 'google_ads' && tag.type !== 'gtm') return;
     setTestingId(tag.id);
     try {
-      const result = await sendGa4TestHit(tag.value);
+      const result = await verifyGoogleTagLive(tag.type, tag.value);
       setTestResults((prev) => ({ ...prev, [tag.id]: result }));
     } finally {
       setTestingId(null);
@@ -629,21 +630,28 @@ export function SeoTagsManagerTab({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                      {tag.type === 'ga4' && tag.enabled && (
-                        <button
-                          type="button"
-                          onClick={() => void handleTestGa4(tag)}
-                          disabled={testingId === tag.id}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#C6DEC9] bg-[#EEF6F0] text-[11px] font-medium text-[#2D5F36] hover:bg-[#E2EFE5] cursor-pointer disabled:opacity-50"
-                        >
-                          {testingId === tag.id ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          ) : (
-                            <Activity className="w-3.5 h-3.5" />
-                          )}
-                          <span>{testingId === tag.id ? 'Testing...' : 'Test Hit'}</span>
-                        </button>
-                      )}
+                      {(tag.type === 'ga4' || tag.type === 'google_ads' || tag.type === 'gtm') &&
+                        tag.enabled && (
+                          <button
+                            type="button"
+                            onClick={() => void handleTestTag(tag)}
+                            disabled={testingId === tag.id}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#C6DEC9] bg-[#EEF6F0] text-[11px] font-medium text-[#2D5F36] hover:bg-[#E2EFE5] cursor-pointer disabled:opacity-50"
+                          >
+                            {testingId === tag.id ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Activity className="w-3.5 h-3.5" />
+                            )}
+                            <span>
+                              {testingId === tag.id
+                                ? 'Testing...'
+                                : tag.type === 'ga4'
+                                  ? 'Test Hit'
+                                  : 'Test Tag'}
+                            </span>
+                          </button>
+                        )}
 
                       <button
                         type="button"

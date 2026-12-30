@@ -64,10 +64,10 @@ export const SITE_TAG_TYPE_OPTIONS: SiteTagMetaOption[] = [
   },
   {
     type: 'google_ads',
-    label: 'Google Ads Conversion Tag',
+    label: 'Google Ads / Google Tag',
     shortLabel: 'Google Ads',
-    placeholder: 'AW-1234567890',
-    helper: 'Paste your Google Ads Tag ID (AW-XXXXXXXXX).',
+    placeholder: 'AW-1234567890 or GT-XXXXXXXX',
+    helper: 'Paste your Google Ads Tag ID (AW-XXXXXXXXX), Google Tag ID (GT-XXXXXXXX), or full gtag.js snippet.',
   },
   {
     type: 'google_verify',
@@ -111,7 +111,7 @@ export const SITE_TAG_TYPE_OPTIONS: SiteTagMetaOption[] = [
 
 const GA4_REGEX = /^G-[A-Z0-9]{4,20}$/;
 const GTM_REGEX = /^GTM-[A-Z0-9]{4,16}$/;
-const ADS_REGEX = /^AW-[0-9]{6,15}$/;
+const ADS_REGEX = /^(AW-[0-9]{6,15}|GT-[A-Z0-9]{4,20})$/;
 const META_PIXEL_REGEX = /^[0-9]{8,22}$/;
 const VERIFY_REGEX = /^[a-zA-Z0-9_\-.=+/]{4,180}$/;
 const META_NAME_REGEX = /^[a-zA-Z0-9._:-]{2,64}$/;
@@ -165,7 +165,7 @@ export function validateSiteTagInput(input: {
     return 'GTM Container ID must look like GTM-XXXXXXX.';
   }
   if (input.type === 'google_ads' && !ADS_REGEX.test(value)) {
-    return 'Google Ads Tag ID must look like AW-1234567890.';
+    return 'Google Ads Tag ID must look like AW-1234567890 or GT-XXXXXXXX.';
   }
   if (input.type === 'meta_pixel' && !META_PIXEL_REGEX.test(value)) {
     return 'Meta Pixel ID must be 8 to 22 digits only.';
@@ -223,8 +223,8 @@ export function parsePastedTagSnippet(raw: string): {
   const gtmMatch = text.match(/\b(GTM-[A-Z0-9]{4,16})\b/i);
   if (gtmMatch) return { type: 'gtm', value: gtmMatch[1].toUpperCase() };
 
-  // Google Ads AW-XXXXXXXX
-  const adsMatch = text.match(/\b(AW-[0-9]{6,15})\b/i);
+  // Google Ads AW-XXXXXXXX or Google Tag GT-XXXXXXXX
+  const adsMatch = text.match(/\b(AW-[0-9]{6,15}|GT-[A-Z0-9]{4,20})\b/i);
   if (adsMatch) return { type: 'google_ads', value: adsMatch[1].toUpperCase() };
 
   // Meta Pixel fbq('init', '1234567890')

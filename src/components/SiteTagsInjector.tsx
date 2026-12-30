@@ -39,6 +39,15 @@ function ensureGtagShim() {
   }
 }
 
+const configuredGtagIds = new Set<string>();
+
+function hasAnyGtagScript(): boolean {
+  return Boolean(
+    document.querySelector('script[data-slp-gtag-src]') ||
+      document.querySelector('script[src*="googletagmanager.com/gtag/js"]')
+  );
+}
+
 function isGtagScriptPresent(measurementId: string): boolean {
   return Boolean(
     document.querySelector(`script[data-slp-gtag-src="${measurementId}"]`) ||
@@ -51,14 +60,18 @@ function isGtagScriptPresent(measurementId: string): boolean {
 function ensureGtagBase(tagId: string, measurementId: string) {
   ensureGtagShim();
 
-  const alreadyLoaded = isGtagScriptPresent(measurementId);
-  if (!alreadyLoaded) {
+  const alreadyLoadedForThisId = isGtagScriptPresent(measurementId);
+  if (!hasAnyGtagScript()) {
     const script = document.createElement('script');
     script.async = true;
     script.src = `https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(measurementId)}`;
     script.setAttribute('data-slp-tag-id', tagId);
     script.setAttribute('data-slp-gtag-src', measurementId);
     document.head.appendChild(script);
+  }
+
+  if (!alreadyLoadedForThisId && !configuredGtagIds.has(measurementId)) {
+    configuredGtagIds.add(measurementId);
     window.gtag?.('config', measurementId, {
       page_path: `${window.location.pathname}${window.location.search}`,
       page_location: window.location.href,
@@ -142,6 +155,94 @@ export function sendGa4TestHit(
 
     document.head.appendChild(script);
   });
+}
+
+/**
+ * Verifies a Google Ads (AW-/GT-) or Google Tag Manager (GTM-) tag directly from the admin panel.
+ */
+export function verifyGoogleTagLive(
+  type: 'ga4' | 'google_ads' | 'gtm',
+  rawId: string
+): Promise<{ status: 'sent' | 'blocked' | 'invalid'; message: string }> {
+  const id = rawId.trim().toUpperCase();
+  if (type === 'ga4') {
+    return sendGa4TestHit(id);
+  }
+
+  if (type === 'google_ads') {
+    if (!/^(AW-[0-9]{6,15}|GT-[A-Z0-9]{4,20})$/.test(id)) {
+      return Promise.resolve({
+        status: 'invalid',
+        message: 'Invalid Google Ads / Google Tag ID format (expected AW-... or GT-...).',
+      });
+    }
+    ensureGtagShim();
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (status: 'sent' | 'blocked', message: string) => {
+        if (settled) return;
+        settled = true;
+        resolve({ status, message });
+      };
+      const existing = document.querySelector<HTMLScriptElement>(
+        `script[data-slp-gtag-src="${id}"], script[src*="googletagmanager.com/gtag/js?id=${encodeURIComponent(id)}"]`
+      );
+      const dispatch = () => {
+        window.gtag?.('config', id);
+        finish(
+          'sent',
+          `Google Ads tag ${id} loaded cleanly. Remember to publish your site so Google Ads sees it in the live HTML <head>.`
+        );
+      };
+      if (existing) {
+        dispatch();
+        return;
+      }
+      const script = document.createElement('script');
+      script.async = true;
+      script.src = `https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(id)}`;
+      script.setAttribute('data-slp-gtag-src', id);
+      script.setAttribute('data-slp-tag-id', `verify_${id}`);
+      const timer = window.setTimeout(() => {
+        finish(
+          'blocked',
+          'Timed out loading gtag.js — check if an ad blocker or privacy extension is blocking googletagmanager.com.'
+        );
+      }, 6000);
+      script.addEventListener('load', () => {
+        window.clearTimeout(timer);
+        dispatch();
+      });
+      script.addEventListener('error', () => {
+        window.clearTimeout(timer);
+        finish(
+          'blocked',
+          'Could not load gtag.js (blocked by an ad blocker, extension, or network filter).'
+        );
+      });
+      document.head.appendChild(script);
+    });
+  }
+
+  // GTM container verification
+  if (!/^GTM-[A-Z0-9]{4,16}$/.test(id)) {
+    return Promise.resolve({
+      status: 'invalid',
+      message: 'Invalid GTM Container ID format (expected GTM-XXXXXXX).',
+    });
+  }
+  return fetch(`https://www.googletagmanager.com/gtm.js?id=${encodeURIComponent(id)}`, {
+    method: 'GET',
+    mode: 'no-cors',
+  })
+    .then(() => ({
+      status: 'sent' as const,
+      message: `GTM container ${id} is reachable from this browser. In Google Ads, make sure: (1) your site is republished so ${id} appears in the live HTML <head>, and (2) your Google Ads tag is published inside GTM (tagmanager.google.com).`,
+    }))
+    .catch(() => ({
+      status: 'blocked' as const,
+      message: `Could not reach ${id} from this browser — check if an ad blocker or privacy shield is blocking googletagmanager.com.`,
+    }));
 }
 
 function ensureGtmScript(tagId: string, containerId: string) {

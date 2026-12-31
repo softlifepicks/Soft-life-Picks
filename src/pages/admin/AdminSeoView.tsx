@@ -15,6 +15,7 @@ import {
   Link2,
   Pencil,
   Plus,
+  ScanSearch,
   Search,
   Settings2,
   ShieldAlert,
@@ -72,7 +73,9 @@ import { SeoKeywordGapTool } from '../../components/admin/SeoKeywordGapTool';
 import { SeoBacklinkMonitorTab } from '../../components/admin/SeoBacklinkMonitorTab';
 import { SeoBulkEditorTab } from '../../components/admin/SeoBulkEditorTab';
 import { SeoTagsManagerTab } from '../../components/admin/SeoTagsManagerTab';
+import { SeoAutoScannerTab } from '../../components/admin/SeoAutoScannerTab';
 import { collectFlaggedReviewTargets } from '../../lib/seoAutoFix';
+import { loadAutoScanCache, runSeoAutoScan } from '../../lib/seoAutoScanner';
 import { runContentAudit } from '../../lib/seoContentAudit';
 import { loadLinkHealthStore } from '../../lib/affiliateHealth';
 import type { SeoAlertConfig, SeoHealthSnapshot } from '../../lib/seoDropAlerts';
@@ -89,7 +92,7 @@ interface AdminSeoViewProps {
   onRefresh: () => Promise<void>;
 }
 
-type SeoTab = 'overview' | 'tags' | 'bulk-editor' | 'content-audit' | 'competitors' | 'keyword-gaps' | 'backlinks' | 'ai-grader' | 'links' | 'meta-validator' | 'serp' | 'research' | 'keywords' | 'schema' | 'redirects' | 'matrix';
+type SeoTab = 'overview' | 'scanner' | 'tags' | 'bulk-editor' | 'content-audit' | 'competitors' | 'keyword-gaps' | 'backlinks' | 'ai-grader' | 'links' | 'meta-validator' | 'serp' | 'research' | 'keywords' | 'schema' | 'redirects' | 'matrix';
 type MatrixFilter = 'all' | 'needs-work' | 'missing-meta' | 'missing-alt' | 'noindex' | 'conflicts';
 
 export function AdminSeoView({
@@ -227,6 +230,27 @@ export function AdminSeoView({
       includeDrafts: false,
     }).counts.articles;
   }, [articles]);
+
+  const scannerIssueSummary = useMemo(() => {
+    const cache = loadAutoScanCache();
+    const res = runSeoAutoScan({
+      articles,
+      categories,
+      products,
+      authors,
+      redirects,
+      globalSettings: form,
+      externalResults: cache.externalResults,
+      externalCheckedAt: cache.externalCheckedAt,
+      scope: 'published',
+    });
+    const critical =
+      res.stats.metaErrors +
+      res.stats.brokenInternalCount +
+      res.stats.draftTargetCount +
+      res.stats.brokenExternalCount;
+    return { critical, warnings: res.stats.metaWarnings, score: res.stats.avgMetaScore };
+  }, [articles, categories, products, authors, redirects, form]);
 
   const redirectIssueByRuleId = useMemo(() => {
     const map = new Map<string, { severity: 'error' | 'warning'; message: string }>();
@@ -376,6 +400,13 @@ export function AdminSeoView({
       badgeTone: dropAlertCounts.critical > 0 ? 'danger' : 'warn',
     },
     {
+      id: 'scanner',
+      label: 'Meta & Link Scanner',
+      icon: ScanSearch,
+      badge: scannerIssueSummary.critical || scannerIssueSummary.warnings || undefined,
+      badgeTone: scannerIssueSummary.critical > 0 ? 'danger' : 'warn',
+    },
+    {
       id: 'content-audit',
       label: 'Content Audit',
       icon: ShieldAlert,
@@ -458,7 +489,7 @@ export function AdminSeoView({
   }, []);
 
   const tabGroups: Array<{ id: string; label: string; tabIds: SeoTab[] }> = [
-    { id: 'setup', label: 'Health & Setup', tabIds: ['overview', 'tags', 'redirects'] },
+    { id: 'setup', label: 'Health & Setup', tabIds: ['overview', 'scanner', 'tags', 'redirects'] },
     {
       id: 'content',
       label: 'Content & Speed',
@@ -758,6 +789,29 @@ export function AdminSeoView({
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             <button
               type="button"
+              onClick={() => setActiveTab('scanner')}
+              className="text-left bg-white border border-[#EAE1D8] hover:border-[#A56572] rounded-xl p-4 transition-colors cursor-pointer space-y-1"
+            >
+              <div className="flex items-center justify-between text-[#A56572]">
+                <ScanSearch className="w-4 h-4" />
+                <span
+                  className={`text-[11px] font-semibold tabular-nums ${
+                    scannerIssueSummary.critical > 0 ? 'text-[#9E3535]' : 'text-[#2D5F36]'
+                  }`}
+                >
+                  {scannerIssueSummary.critical > 0
+                    ? `${scannerIssueSummary.critical} critical`
+                    : `${scannerIssueSummary.score}/100`}
+                </span>
+              </div>
+              <p className="font-serif text-base font-semibold text-[#34312F]">Meta &amp; Link Scanner</p>
+              <p className="text-xs text-[#6B645E]">
+                Automated checker for titles, meta tags, canonicals, OG tags &amp; broken links.
+              </p>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setActiveTab('links')}
               className="text-left bg-white border border-[#EAE1D8] hover:border-[#C9A98F] rounded-xl p-4 transition-colors cursor-pointer space-y-1"
             >
@@ -881,6 +935,20 @@ export function AdminSeoView({
             onRefresh={onRefresh}
           />
         </div>
+      )}
+
+      {/* TAB: Automated Meta-Tag Checker & Broken Link Scanner */}
+      {activeTab === 'scanner' && (
+        <SeoAutoScannerTab
+          articles={articles}
+          categories={categories}
+          products={products}
+          authors={authors}
+          redirects={redirects}
+          globalSettings={form}
+          onRefresh={onRefresh}
+          onOpenFullEditor={(id) => onEditArticle(id)}
+        />
       )}
 
       {/* TAB: Content Audit */}

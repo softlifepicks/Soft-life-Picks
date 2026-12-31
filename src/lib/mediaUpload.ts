@@ -183,12 +183,15 @@ async function uploadToLocalServer(file: File): Promise<UploadedImageResult> {
  * the Firebase console, falls back cleanly to the local /api/media/upload
  * endpoint so uploads never break.
  */
-export async function uploadImageFile(rawFile: File): Promise<UploadedImageResult> {
+export async function uploadImageFile(
+  rawFile: File,
+  options?: { skipOptimize?: boolean }
+): Promise<UploadedImageResult> {
   if (!auth.currentUser) {
     throw new Error('Please sign in first to upload images.');
   }
 
-  const optimized = await optimizeImageIfLarge(rawFile);
+  const optimized = options?.skipOptimize ? rawFile : await optimizeImageIfLarge(rawFile);
 
   if (Date.now() >= storageUnavailableUntil) {
     try {
@@ -197,10 +200,14 @@ export async function uploadImageFile(rawFile: File): Promise<UploadedImageResul
       // Cache unavailability briefly so multi-file uploads don't each wait for failure
       const code =
         typeof err === 'object' && err && 'code' in err ? String((err as { code?: unknown }).code) : '';
+      const message = err instanceof Error ? err.message : '';
       if (
         code === 'storage/unauthorized' ||
         code === 'storage/bucket-not-found' ||
-        code === 'storage/project-not-found'
+        code === 'storage/project-not-found' ||
+        code === 'storage/retry-limit-exceeded' ||
+        code === 'storage/unknown' ||
+        /timed out|cors|network/i.test(message)
       ) {
         storageUnavailableUntil = Date.now() + 60 * 1000;
       }

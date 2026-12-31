@@ -30,6 +30,7 @@ import type {
   Article,
   ArticleStatus,
   Category,
+  MediaItem,
   Product,
   Subscriber,
   UserRole,
@@ -41,11 +42,13 @@ import { ReadingTimeBadge } from '../../components/ReadingTimeBadge';
 import { DashboardOverviewCharts } from '../../components/admin/DashboardOverviewCharts';
 import { AffiliateAuditDashboardWidget } from '../../components/admin/AffiliateAuditDashboardWidget';
 import { SeoMetaHealthDashboardWidget } from '../../components/admin/SeoMetaHealthDashboardWidget';
+import { PerformanceMonitorDashboardWidget } from '../../components/admin/PerformanceMonitorDashboardWidget';
 
 interface AdminDashboardViewProps {
   articles: Article[];
   products: Product[];
   categories: Category[];
+  mediaItems?: MediaItem[];
   affiliateLinks?: AffiliateLink[];
   subscribers: Subscriber[];
   activityLogs: ActivityLog[];
@@ -133,6 +136,7 @@ export function AdminDashboardView({
   articles,
   products,
   categories,
+  mediaItems = [],
   affiliateLinks = [],
   subscribers,
   activityLogs,
@@ -641,6 +645,14 @@ export function AdminDashboardView({
           articles={articles}
           onEditArticle={onEditArticle}
           onOpenSeoCenter={() => onNavigate('seo')}
+          onRefresh={onRefresh}
+        />
+      )}
+
+      {/* Real-Time Core Web Vitals & Image Loading Speed Widget */}
+      {(role === 'super_admin' || role === 'editor') && (
+        <PerformanceMonitorDashboardWidget
+          mediaItems={mediaItems}
           onRefresh={onRefresh}
         />
       )}

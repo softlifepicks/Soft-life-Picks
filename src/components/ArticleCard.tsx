@@ -56,6 +56,9 @@ export const ArticleCard = memo(function ArticleCard({
             src={article.featuredImage}
             alt={resolveFeaturedImageAlt(article.featuredImageAlt, article.featuredImage, article.title)}
             fallbackTitle={article.title}
+            width={640}
+            height={480}
+            sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
             className="w-full h-full object-cover matte-img-zoom"
           />
         </Link>
@@ -65,10 +68,10 @@ export const ArticleCard = memo(function ArticleCard({
           aria-label={saved ? `Remove ${article.title} from wishlist` : `Save ${article.title} to wishlist`}
           aria-pressed={saved}
           title={saved ? 'Remove from wishlist' : 'Save to wishlist'}
-          className={`absolute top-3 right-3 z-10 w-9 h-9 rounded-full border flex items-center justify-center matte-shadow-xs transition-all duration-200 cursor-pointer ${
+          className={`absolute top-2.5 right-2.5 z-10 w-9 h-9 rounded-full border flex items-center justify-center matte-shadow-xs transition-all duration-200 cursor-pointer ${
             saved
               ? 'bg-[#A56572] border-[#A56572] text-white hover:bg-[#925562]'
-              : 'bg-[#FCF9F4] border-[#EAE1D6] text-[#4A4643] hover:bg-[#FFFDFA] hover:text-[#A56572] hover:border-[#D9CBBF]'
+              : 'bg-[#FCF9F4]/95 border-[#EAE1D6] text-[#4A4643] hover:bg-[#FFFDFA] hover:text-[#A56572] hover:border-[#D9CBBF]'
           }`}
         >
           <Bookmark
@@ -78,8 +81,8 @@ export const ArticleCard = memo(function ArticleCard({
         </button>
       </div>
 
-      <div className="p-6 flex-1 flex flex-col">
-        <div className="flex flex-wrap items-center gap-2 text-xs text-[#7B736C] mb-2.5">
+      <div className="p-4 sm:p-5 lg:p-6 flex-1 flex flex-col">
+        <div className="flex flex-wrap items-center gap-2 text-[11px] sm:text-xs text-[#7B736C] mb-2">
           <span className="uppercase tracking-wider font-medium text-[#A56572]">
             <Link
               to={`/${article.categorySlug}`}
@@ -116,17 +119,17 @@ export const ArticleCard = memo(function ArticleCard({
           <ReadingTimeBadge article={article} className="ml-auto" />
         </div>
 
-        <h3 className="font-serif text-xl sm:text-2xl font-semibold text-[#34312F] leading-snug mb-2.5">
+        <h3 className="font-serif text-lg sm:text-xl lg:text-2xl font-semibold text-[#34312F] leading-snug mb-2">
           <Link to={href} className="hover:text-[#A56572] transition-colors">
             {article.title}
           </Link>
         </h3>
 
-        <p className="text-sm text-[#5E5751] leading-relaxed line-clamp-3 mb-5 flex-1">
+        <p className="text-sm text-[#5E5751] leading-relaxed line-clamp-2 sm:line-clamp-3 mb-4 sm:mb-5 flex-1">
           {excerpt}
         </p>
 
-        <div className="pt-4 border-t border-[#F3ECE6] flex items-center justify-between gap-3 text-xs text-[#7B736C]">
+        <div className="pt-3.5 sm:pt-4 border-t border-[#F3ECE6] flex items-center justify-between gap-3 text-xs text-[#7B736C]">
           <Link
             to={authorUrl}
             className="truncate hover:text-[#A56572] transition-colors"
@@ -135,7 +138,7 @@ export const ArticleCard = memo(function ArticleCard({
           </Link>
           <Link
             to={href}
-            className="group/link inline-flex items-center gap-1.5 text-sm font-medium text-[#34312F] hover:text-[#A56572] transition-colors whitespace-nowrap"
+            className="group/link inline-flex items-center gap-1.5 min-h-[36px] text-sm font-medium text-[#34312F] hover:text-[#A56572] transition-colors whitespace-nowrap"
           >
             <span>Read More</span>
             <ArrowRight className="w-4 h-4 transition-transform duration-200 group-hover/link:translate-x-0.5" />

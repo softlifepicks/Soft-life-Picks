@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Copy, Link2, Pencil, Plus, Search, Trash2, Upload, X } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Copy, Link2, Pencil, Plus, Search, Trash2, Upload, X, Zap } from 'lucide-react';
 import { auth } from '../../lib/firebase';
 import { deleteMediaItem, makeId, saveMediaItem } from '../../lib/cmsService';
 import {
@@ -7,22 +7,42 @@ import {
   inferImageMimeType,
   validateImageFileForUpload,
 } from '../../lib/imageFormats';
+import { runImageSizeFormatAudit } from '../../lib/imageSizeAudit';
 import { uploadImageFile } from '../../lib/mediaUpload';
-import type { MediaItem } from '../../types/cms';
+import type { Article, MediaItem, Product } from '../../types/cms';
 import { EditorialImage } from '../../components/EditorialImage';
 import { ConfirmDialog } from '../../components/admin/ConfirmDialog';
+import { ImageSizeFormatAuditPanel } from '../../components/admin/ImageSizeFormatAuditPanel';
 
 interface AdminMediaViewProps {
   mediaItems: MediaItem[];
+  articles?: Article[];
+  products?: Product[];
   onRefresh: () => Promise<void>;
 }
 
-export function AdminMediaView({ mediaItems, onRefresh }: AdminMediaViewProps) {
+export function AdminMediaView({
+  mediaItems,
+  articles = [],
+  products = [],
+  onRefresh,
+}: AdminMediaViewProps) {
+  const [activeTab, setActiveTab] = useState<'library' | 'audit'>('library');
   const [search, setSearch] = useState('');
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const quickAuditCount = useMemo(() => {
+    const res = runImageSizeFormatAudit({
+      mediaItems,
+      articles,
+      products,
+      headerProbes: {},
+    });
+    return res.summary.needsWebpCount;
+  }, [mediaItems, articles, products]);
 
   const [editingItem, setEditingItem] = useState<MediaItem | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
@@ -222,6 +242,54 @@ export function AdminMediaView({ mediaItems, onRefresh }: AdminMediaViewProps) {
         </div>
       </div>
 
+      <div className="inline-flex rounded-xl border border-[#DFD5CA] bg-white p-1 text-xs">
+        <button
+          type="button"
+          onClick={() => setActiveTab('library')}
+          className={`px-4 py-2 rounded-lg font-medium transition-colors cursor-pointer ${
+            activeTab === 'library'
+              ? 'bg-[#34312F] text-white'
+              : 'text-[#5E5751] hover:bg-[#FAF7F4]'
+          }`}
+        >
+          Media Library ({mediaItems.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('audit')}
+          className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg font-medium transition-colors cursor-pointer ${
+            activeTab === 'audit'
+              ? 'bg-[#34312F] text-white'
+              : 'text-[#5E5751] hover:bg-[#FAF7F4]'
+          }`}
+        >
+          <Zap className={`w-3.5 h-3.5 ${activeTab === 'audit' ? 'text-[#F4E8E5]' : 'text-[#A56572]'}`} />
+          <span>Size &amp; Format Audit</span>
+          {quickAuditCount > 0 && (
+            <span
+              className={`px-1.5 py-0.5 rounded-full text-[10px] font-semibold tabular-nums leading-none ${
+                activeTab === 'audit'
+                  ? 'bg-[#A56572] text-white'
+                  : 'bg-[#FFFBF2] text-[#6B4F1D] border border-[#EBDCBA]'
+              }`}
+            >
+              {quickAuditCount}
+            </span>
+          )}
+        </button>
+      </div>
+
+      {activeTab === 'audit' && (
+        <ImageSizeFormatAuditPanel
+          mediaItems={mediaItems}
+          articles={articles}
+          products={products}
+          onRefresh={onRefresh}
+        />
+      )}
+
+      {activeTab === 'library' && (
+        <>
       {error && (
         <div className="p-3.5 bg-[#FDF2F2] border border-[#F1D5D5] rounded-lg text-xs text-[#9E3535]">
           {error}
@@ -412,6 +480,8 @@ export function AdminMediaView({ mediaItems, onRefresh }: AdminMediaViewProps) {
           </div>
         )}
       </div>
+        </>
+      )}
 
       <ConfirmDialog
         open={Boolean(pendingDelete)}

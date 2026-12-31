@@ -20,6 +20,7 @@ import { SiteTagsInjector } from './components/SiteTagsInjector';
 import { extractFileExtension } from './lib/imageFormats';
 import { isSafeHttpUrl } from './lib/seo';
 import { smoothScrollToHash, smoothScrollToTop } from './lib/smoothScroll';
+import { recordRouteVisit, startWebVitalsCollection } from './lib/webVitalsMonitor';
 import {
   loadAboutPage,
   loadAdminDashboardPage,
@@ -120,7 +121,7 @@ function ScrollToTop() {
 }
 
 function RedirectMonitor() {
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const navigate = useNavigate();
   const { redirects } = useSiteData();
 
@@ -134,11 +135,13 @@ function RedirectMonitor() {
     });
     if (!match) return;
     if (/^https?:\/\//i.test(match.toPath)) {
-      window.location.replace(match.toPath);
+      const targetUrl = search && !match.toPath.includes('?') ? `${match.toPath}${search}` : match.toPath;
+      window.location.replace(targetUrl);
     } else if (match.toPath !== pathname) {
-      navigate(match.toPath, { replace: true });
+      const targetPath = search && !match.toPath.includes('?') ? `${match.toPath}${search}` : match.toPath;
+      navigate(targetPath, { replace: true });
     }
-  }, [pathname, redirects, navigate]);
+  }, [pathname, search, redirects, navigate]);
 
   return null;
 }
@@ -273,6 +276,20 @@ function RouteAwareDataLoader() {
   return null;
 }
 
+function WebVitalsCollector() {
+  const { pathname } = useLocation();
+
+  useEffect(() => {
+    startWebVitalsCollection();
+  }, []);
+
+  useEffect(() => {
+    recordRouteVisit(pathname);
+  }, [pathname]);
+
+  return null;
+}
+
 export default function App() {
   useEffect(() => {
     if (typeof window !== 'undefined' && /^\/lp(\/|$)/.test(window.location.pathname)) {
@@ -291,6 +308,7 @@ export default function App() {
               <QuickViewProvider>
                 <BrowserRouter>
                   <RouteAwareDataLoader />
+                  <WebVitalsCollector />
                   <ScrollToTop />
                   <RedirectMonitor />
                   <FaviconSync />

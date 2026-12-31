@@ -41,6 +41,7 @@ function resolveUploadsDir(): string {
     if (!fs.existsSync(preferred)) {
       fs.mkdirSync(preferred, { recursive: true });
     }
+    fs.accessSync(preferred, fs.constants.W_OK);
     return preferred;
   } catch {
     const fallback = path.resolve(os.tmpdir(), 'softlifepicks-uploads');
@@ -1253,6 +1254,53 @@ async function getCachedPublishedLandingPage(
   return decoded;
 }
 
+const landingRedirectSsrCache = new Map<
+  string,
+  { expiresAt: number; target: { toPath: string; statusCode: number } | null }
+>();
+async function getCachedLandingRedirect(
+  rawSlug: string
+): Promise<{ toPath: string; statusCode: number } | null> {
+  const slug = rawSlug.trim().toLowerCase();
+  if (!slug || slug.length > 160 || !/^[a-z0-9-]+$/.test(slug)) return null;
+  const now = Date.now();
+  const cached = landingRedirectSsrCache.get(slug);
+  if (cached && cached.expiresAt > now) {
+    return cached.target;
+  }
+
+  let baseId = `lp-redir-${slug}`.replace(/[^a-zA-Z0-9_-]/g, '');
+  if (baseId.length > 128) {
+    let hash = 0;
+    for (let i = 0; i < slug.length; i += 1) {
+      hash = ((hash << 5) - hash + slug.charCodeAt(i)) | 0;
+    }
+    baseId = `${baseId.slice(0, 119)}-${Math.abs(hash).toString(36).slice(0, 8)}`;
+  }
+
+  let target: { toPath: string; statusCode: number } | null = null;
+  const docItem = await fetchPublicFirestoreDoc('redirects', baseId);
+  if (docItem?.fields) {
+    const active = docItem.fields.active?.booleanValue === true;
+    const toPath = (docItem.fields.toPath?.stringValue || '').trim();
+    const rawCode = Number(docItem.fields.statusCode?.integerValue || docItem.fields.statusCode?.doubleValue || 301);
+    const isSafeTarget = toPath.startsWith('/lp/') && !toPath.startsWith('//') && toPath !== `/lp/${slug}`;
+    if (active && isSafeTarget) {
+      target = { toPath, statusCode: rawCode === 302 ? 302 : 301 };
+    }
+  }
+
+  if (landingRedirectSsrCache.size >= 150) {
+    const firstKey = landingRedirectSsrCache.keys().next().value;
+    if (firstKey) landingRedirectSsrCache.delete(firstKey);
+  }
+  landingRedirectSsrCache.set(slug, {
+    expiresAt: now + (target ? 60_000 : 15_000),
+    target,
+  });
+  return target;
+}
+
 function buildSafeSsrSiteTagsHtml(
   docs: FirestoreDocument[],
   existingHtml = ''
@@ -1658,6 +1706,438 @@ async function startServer() {
     app.use('/uploads', express.static(distUploadsDir, uploadStaticOptions));
   }
 
+  app.get('/api/media/unsplash/search', async (req: Request, res: Response) => {
+    const actor = await verifyAuthorizedEditorOrAdmin(req);
+    if (!actor) {
+      res.status(401).json({ error: 'Authorized editor or admin sign-in required.' });
+      return;
+    }
+
+    const accessKey = (process.env.UNSPLASH_ACCESS_KEY || '').trim();
+    if (!accessKey) {
+      res.json({
+        configured: false,
+        results: [],
+        total: 0,
+        totalPages: 0,
+        message:
+          'Add UNSPLASH_ACCESS_KEY in Settings > Secrets to enable live Unsplash photo search inside the editor.',
+      });
+      return;
+    }
+
+    const rawQuery = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 120) : '';
+    const pageRaw = Number(req.query.page || 1);
+    const page = Number.isFinite(pageRaw) ? Math.max(1, Math.min(20, Math.round(pageRaw))) : 1;
+    const rawOrientation = typeof req.query.orientation === 'string' ? req.query.orientation : 'all';
+    const allowedOrientations = new Set(['landscape', 'portrait', 'squarish']);
+    const orientation = allowedOrientations.has(rawOrientation) ? rawOrientation : '';
+
+    if (!rawQuery) {
+      res.status(400).json({ error: 'Enter a search keyword to find Unsplash photos.' });
+      return;
+    }
+
+    try {
+      const apiUrl = new URL('https://api.unsplash.com/search/photos');
+      apiUrl.searchParams.set('query', rawQuery);
+      apiUrl.searchParams.set('page', String(page));
+      apiUrl.searchParams.set('per_page', '18');
+      apiUrl.searchParams.set('content_filter', 'high');
+      if (orientation) {
+        apiUrl.searchParams.set('orientation', orientation);
+      }
+
+      const resp = await fetch(apiUrl.toString(), {
+        headers: {
+          Authorization: `Client-ID ${accessKey}`,
+          'Accept-Version': 'v1',
+        },
+        signal: AbortSignal.timeout(8000),
+      });
+
+      if (!resp.ok) {
+        const errText = await resp.text().catch(() => '');
+        res.status(resp.status === 401 || resp.status === 403 ? 502 : resp.status).json({
+          configured: true,
+          error: `Unsplash search failed (HTTP ${resp.status}). ${errText.slice(0, 140)}`,
+          results: [],
+        });
+        return;
+      }
+
+      const payload = (await resp.json()) as {
+        total?: number;
+        total_pages?: number;
+        results?: Array<{
+          id?: string;
+          width?: number;
+          height?: number;
+          alt_description?: string | null;
+          description?: string | null;
+          urls?: { raw?: string; regular?: string; small?: string; thumb?: string };
+          links?: { html?: string; download_location?: string };
+          user?: { name?: string; links?: { html?: string } };
+        }>;
+      };
+
+      const makeWebpVariant = (rawUrl: string | undefined, width: number, quality = 82) => {
+        if (!rawUrl) return '';
+        try {
+          const parsed = new URL(rawUrl);
+          if (!parsed.hostname.includes('unsplash.com')) return rawUrl;
+          parsed.searchParams.set('auto', 'format');
+          parsed.searchParams.set('fm', 'webp');
+          parsed.searchParams.set('q', String(quality));
+          parsed.searchParams.set('w', String(width));
+          return parsed.toString();
+        } catch {
+          return rawUrl;
+        }
+      };
+
+      const results = (Array.isArray(payload.results) ? payload.results : [])
+        .filter((photo) => Boolean(photo?.id && (photo.urls?.raw || photo.urls?.regular)))
+        .map((photo) => {
+          const baseRaw = photo.urls?.raw || photo.urls?.regular || '';
+          const authorName = (photo.user?.name || 'Unsplash Photographer').slice(0, 80);
+          const authorHtml = photo.user?.links?.html || 'https://unsplash.com';
+          return {
+            id: String(photo.id),
+            width: Number(photo.width) || 1200,
+            height: Number(photo.height) || 800,
+            alt: String(photo.alt_description || photo.description || rawQuery).slice(0, 180),
+            thumbUrl: photo.urls?.small || photo.urls?.thumb || makeWebpVariant(baseRaw, 480, 76),
+            previewUrl: makeWebpVariant(baseRaw, 1080, 82) || photo.urls?.regular || '',
+            rawBaseUrl: baseRaw,
+            insertUrl: makeWebpVariant(baseRaw, 1200, 82) || photo.urls?.regular || '',
+            authorName,
+            authorUrl: authorHtml.startsWith('https://unsplash.com')
+              ? `${authorHtml}${authorHtml.includes('?') ? '&' : '?'}utm_source=softlifepicks&utm_medium=referral`
+              : 'https://unsplash.com',
+            unsplashUrl: photo.links?.html || 'https://unsplash.com',
+            downloadLocation:
+              typeof photo.links?.download_location === 'string' &&
+              photo.links.download_location.startsWith('https://api.unsplash.com/')
+                ? photo.links.download_location
+                : '',
+          };
+        });
+
+      res.json({
+        configured: true,
+        total: Number(payload.total) || results.length,
+        totalPages: Number(payload.total_pages) || 1,
+        page,
+        results,
+      });
+    } catch (err) {
+      res.status(502).json({
+        configured: true,
+        error: `Unable to reach Unsplash: ${err instanceof Error ? err.message : 'network error'}`,
+        results: [],
+      });
+    }
+  });
+
+  app.post('/api/media/unsplash/track-download', async (req: Request, res: Response) => {
+    const actor = await verifyAuthorizedEditorOrAdmin(req);
+    if (!actor) {
+      res.status(401).json({ error: 'Authorized editor or admin sign-in required.' });
+      return;
+    }
+    const accessKey = (process.env.UNSPLASH_ACCESS_KEY || '').trim();
+    const downloadLocation =
+      typeof req.body?.downloadLocation === 'string' ? req.body.downloadLocation.trim() : '';
+    if (!accessKey || !downloadLocation) {
+      res.json({ ok: true, skipped: true });
+      return;
+    }
+    try {
+      const parsed = new URL(downloadLocation);
+      if (parsed.protocol !== 'https:' || parsed.hostname !== 'api.unsplash.com') {
+        res.status(400).json({ error: 'Invalid download tracking URL.' });
+        return;
+      }
+      await fetch(parsed.toString(), {
+        headers: { Authorization: `Client-ID ${accessKey}`, 'Accept-Version': 'v1' },
+        signal: AbortSignal.timeout(4000),
+      });
+      res.json({ ok: true });
+    } catch {
+      res.json({ ok: true, skipped: true });
+    }
+  });
+
+  app.post('/api/media/audit-headers', async (req: Request, res: Response) => {
+    const actor = await verifyAuthorizedEditorOrAdmin(req);
+    if (!actor) {
+      res.status(401).json({ error: 'Authorized editor or admin sign-in required.' });
+      return;
+    }
+
+    const rawUrls: unknown[] = Array.isArray(req.body?.urls) ? req.body.urls : [];
+    const uniqueUrls = Array.from(
+      new Set(
+        rawUrls
+          .filter((u: unknown): u is string => typeof u === 'string' && u.trim().length > 0 && u.length <= 2000)
+          .map((u) => u.trim())
+      )
+    ).slice(0, 40);
+
+    if (uniqueUrls.length === 0) {
+      res.status(400).json({ error: 'Provide at least one image URL to audit.' });
+      return;
+    }
+
+    type HeaderAuditOutcome = {
+      url: string;
+      contentType: string;
+      contentLength: number | null;
+      status: 'ok' | 'blocked' | 'error';
+      httpStatus: number | null;
+    };
+
+    const probeImage = async (rawUrl: string): Promise<HeaderAuditOutcome> => {
+      // Local uploaded asset check with strict path traversal confinement
+      if (rawUrl.startsWith('/uploads/')) {
+        const cleanRel = rawUrl.split(/[?#]/)[0].replace(/^\/uploads\//, '');
+        if (!cleanRel || cleanRel.includes('..') || cleanRel.includes('\0')) {
+          return { url: rawUrl, contentType: '', contentLength: null, status: 'blocked', httpStatus: null };
+        }
+        const resolved = path.resolve(uploadsDir, cleanRel);
+        if (!resolved.startsWith(uploadsDir + path.sep)) {
+          return { url: rawUrl, contentType: '', contentLength: null, status: 'blocked', httpStatus: null };
+        }
+        try {
+          const stat = await fs.promises.stat(resolved);
+          const ext = path.extname(resolved).toLowerCase();
+          const mime = allowedExtToInfo[ext]?.canonicalMime || '';
+          return {
+            url: rawUrl,
+            contentType: mime,
+            contentLength: stat.size,
+            status: 'ok',
+            httpStatus: 200,
+          };
+        } catch {
+          return { url: rawUrl, contentType: '', contentLength: null, status: 'error', httpStatus: 404 };
+        }
+      }
+
+      if (!/^https?:\/\//i.test(rawUrl)) {
+        return { url: rawUrl, contentType: '', contentLength: null, status: 'blocked', httpStatus: null };
+      }
+
+      const safe = await assertSafePublicUrl(rawUrl);
+      if ('error' in safe) {
+        return { url: rawUrl, contentType: '', contentLength: null, status: 'blocked', httpStatus: null };
+      }
+
+      try {
+        const resp = await fetch(safe.url.toString(), {
+          method: 'HEAD',
+          redirect: 'follow',
+          headers: {
+            'User-Agent': 'SoftLifePicks-ImageAudit/1.0 (+https://softlifepicks.com)',
+            Accept: 'image/avif,image/webp,image/*,*/*;q=0.8',
+          },
+          signal: AbortSignal.timeout(5000),
+        });
+        const contentType = (resp.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+        const lenHeader = resp.headers.get('content-length');
+        const parsedLen = lenHeader ? Number(lenHeader) : NaN;
+        return {
+          url: rawUrl,
+          contentType,
+          contentLength: Number.isFinite(parsedLen) && parsedLen > 0 ? Math.round(parsedLen) : null,
+          status: resp.ok ? 'ok' : 'error',
+          httpStatus: resp.status,
+        };
+      } catch {
+        return { url: rawUrl, contentType: '', contentLength: null, status: 'error', httpStatus: null };
+      }
+    };
+
+    const results: HeaderAuditOutcome[] = [];
+    const concurrency = 6;
+    for (let i = 0; i < uniqueUrls.length; i += concurrency) {
+      const slice = uniqueUrls.slice(i, i + concurrency);
+      const batchOut = await Promise.all(slice.map((u) => probeImage(u)));
+      results.push(...batchOut);
+    }
+
+    res.json({ results });
+  });
+
+  app.get('/api/media/fetch-for-conversion', async (req: Request, res: Response) => {
+    const actor = await verifyAuthorizedEditorOrAdmin(req);
+    if (!actor) {
+      res.status(401).json({ error: 'Authorized editor or admin sign-in required.' });
+      return;
+    }
+
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+    if (!rawUrl || rawUrl.length > 2000) {
+      res.status(400).json({ error: 'Provide a valid image URL.' });
+      return;
+    }
+
+    const MAX_CONVERSION_BYTES = 15 * 1024 * 1024;
+    const sendLocalFile = async (baseDir: string, relPath: string, fallbackDir?: string): Promise<boolean> => {
+      if (!relPath || relPath.includes('..') || relPath.includes('\0')) return false;
+      const ext = path.extname(relPath).toLowerCase();
+      const info = allowedExtToInfo[ext];
+      if (!info || info.canonicalMime === 'image/svg+xml') return false;
+
+      const tryRead = async (dir: string): Promise<Buffer | null> => {
+        const resolved = path.resolve(dir, relPath);
+        if (!resolved.startsWith(dir + path.sep)) return null;
+        try {
+          const stat = await fs.promises.stat(resolved);
+          if (!stat.isFile() || stat.size > MAX_CONVERSION_BYTES) return null;
+          return await fs.promises.readFile(resolved);
+        } catch {
+          return null;
+        }
+      };
+
+      const buf = (await tryRead(baseDir)) || (fallbackDir && fallbackDir !== baseDir ? await tryRead(fallbackDir) : null);
+      if (!buf) return false;
+      res.setHeader('Content-Type', info.canonicalMime);
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.status(200).send(buf);
+      return true;
+    };
+
+    if (rawUrl.startsWith('/uploads/')) {
+      const cleanRel = rawUrl.split(/[?#]/)[0].replace(/^\/uploads\//, '');
+      const ok = await sendLocalFile(uploadsDir, cleanRel, distUploadsDir);
+      if (!ok) res.status(404).json({ error: 'Uploaded image file not found or unsupported for conversion.' });
+      return;
+    }
+
+    if (rawUrl.startsWith('/src/assets/images/')) {
+      const cleanRel = rawUrl.split(/[?#]/)[0].replace(/^\/src\/assets\/images\//, '');
+      const assetsDir = path.resolve(process.cwd(), 'src', 'assets', 'images');
+      const distAssetsDir = path.resolve(process.cwd(), 'dist', 'src', 'assets', 'images');
+      const ok = await sendLocalFile(assetsDir, cleanRel, distAssetsDir);
+      if (!ok) res.status(404).json({ error: 'Asset image file not found or unsupported for conversion.' });
+      return;
+    }
+
+    if (rawUrl.startsWith('/assets/')) {
+      const cleanRel = rawUrl.split(/[?#]/)[0].replace(/^\/assets\//, '');
+      const publicAssetsDir = path.resolve(process.cwd(), 'public', 'assets');
+      const distAssetsDir = path.resolve(process.cwd(), 'dist', 'assets');
+      const ok = await sendLocalFile(publicAssetsDir, cleanRel, distAssetsDir);
+      if (!ok) res.status(404).json({ error: 'Public asset image not found or unsupported for conversion.' });
+      return;
+    }
+
+    if (!/^https:\/\//i.test(rawUrl)) {
+      res.status(400).json({ error: 'Only HTTPS image URLs or local uploaded images can be fetched.' });
+      return;
+    }
+
+    const safe = await assertSafePublicUrl(rawUrl);
+    if ('error' in safe) {
+      res.status(400).json({ error: safe.error });
+      return;
+    }
+
+    try {
+      let targetUrl = safe.url.toString();
+      let upstream: globalThis.Response | null = null;
+      for (let hop = 0; hop <= 3; hop += 1) {
+        upstream = await fetch(targetUrl, {
+          method: 'GET',
+          redirect: 'manual',
+          headers: {
+            'User-Agent': 'SoftLifePicks-WebPConverter/1.0 (+https://softlifepicks.com)',
+            Accept: 'image/avif,image/webp,image/png,image/jpeg,image/*,*/*;q=0.5',
+          },
+          signal: AbortSignal.timeout(10000),
+        });
+
+        if (upstream.status >= 300 && upstream.status < 400) {
+          const location = upstream.headers.get('location');
+          if (!location || hop === 3) {
+            res.status(502).json({ error: 'Too many redirects while fetching source image.' });
+            return;
+          }
+          const nextUrl = new URL(location, targetUrl).toString();
+          const nextSafe = await assertSafePublicUrl(nextUrl);
+          if ('error' in nextSafe) {
+            res.status(400).json({ error: nextSafe.error });
+            return;
+          }
+          targetUrl = nextSafe.url.toString();
+          continue;
+        }
+        break;
+      }
+
+      if (!upstream || !upstream.ok) {
+        res.status(502).json({ error: `Unable to download source image (HTTP ${upstream?.status ?? 'error'}).` });
+        return;
+      }
+
+      const rawContentType = (upstream.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+      if (rawContentType === 'image/svg+xml') {
+        res.status(400).json({ error: 'SVG images are already vector and cannot be converted.' });
+        return;
+      }
+
+      const lenHeader = upstream.headers.get('content-length');
+      if (lenHeader && Number(lenHeader) > MAX_CONVERSION_BYTES) {
+        res.status(413).json({ error: 'Source image exceeds the 15 MB conversion limit.' });
+        return;
+      }
+
+      const arrBuf = await upstream.arrayBuffer();
+      if (arrBuf.byteLength === 0 || arrBuf.byteLength > MAX_CONVERSION_BYTES) {
+        res.status(413).json({ error: 'Source image is empty or exceeds the 15 MB conversion limit.' });
+        return;
+      }
+
+      const fileBuf = Buffer.from(arrBuf);
+      const detectRasterMimeFromMagicBytes = (buf: Buffer): string => {
+        if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
+        if (buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'image/png';
+        if (buf.length >= 12 && buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP') return 'image/webp';
+        if (buf.length >= 6 && (buf.subarray(0, 6).toString('ascii') === 'GIF87a' || buf.subarray(0, 6).toString('ascii') === 'GIF89a')) return 'image/gif';
+        if (buf.length >= 2 && buf[0] === 0x42 && buf[1] === 0x4d) return 'image/bmp';
+        if (buf.length >= 4 && ((buf[0] === 0x49 && buf[1] === 0x49 && buf[2] === 0x2a && buf[3] === 0x00) || (buf[0] === 0x4d && buf[1] === 0x4d && buf[2] === 0x00 && buf[3] === 0x2a))) return 'image/tiff';
+        return '';
+      };
+
+      const sniffedMime = detectRasterMimeFromMagicBytes(fileBuf);
+      const isGenericMime =
+        !rawContentType ||
+        rawContentType === 'application/octet-stream' ||
+        rawContentType === 'binary/octet-stream';
+      const resolvedMime = rawContentType.startsWith('image/')
+        ? rawContentType
+        : isGenericMime
+        ? sniffedMime
+        : '';
+
+      if (!resolvedMime || resolvedMime === 'image/svg+xml') {
+        res.status(400).json({ error: 'Target URL did not return a valid raster image.' });
+        return;
+      }
+
+      res.setHeader('Content-Type', resolvedMime);
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.status(200).send(fileBuf);
+    } catch {
+      res.status(502).json({ error: 'Failed to fetch source image for conversion.' });
+    }
+  });
+
   app.post('/api/media/upload', (req: Request, res: Response) => {
     upload.single('file')(req, res, async (err) => {
       if (err) {
@@ -1708,7 +2188,12 @@ async function startServer() {
         return;
       }
 
-      fs.writeFileSync(targetPath, outputBuffer);
+      try {
+        fs.writeFileSync(targetPath, outputBuffer);
+      } catch {
+        res.status(500).json({ error: 'Server storage is unavailable for saving uploaded images.' });
+        return;
+      }
       res.status(201).json({
         filename: uniqueName,
         url: `/uploads/${uniqueName}`,
@@ -3467,7 +3952,13 @@ async function startServer() {
     const noHash = (rawPath || '').split('#')[0] || '';
     const noQuery = noHash.split('?')[0] || '';
     if (!noQuery) return '/';
-    const withSlash = noQuery.startsWith('/') ? noQuery : `/${noQuery}`;
+    let decoded = noQuery;
+    try {
+      decoded = decodeURIComponent(noQuery);
+    } catch {
+      decoded = noQuery;
+    }
+    const withSlash = decoded.startsWith('/') ? decoded : `/${decoded}`;
     return (withSlash.length > 1 ? withSlash.replace(/\/+$/, '') : '/').toLowerCase();
   }
 
@@ -3486,11 +3977,12 @@ async function startServer() {
   }
 
   async function computeServerSeoDigestSummary(): Promise<SeoDigestSummary> {
-    const [articleDocs, categoryDocs, productDocs, authorDocs, globalDoc] = await Promise.all([
+    const [articleDocs, categoryDocs, productDocs, authorDocs, redirectDocs, globalDoc] = await Promise.all([
       fetchPublicFirestoreCollection('articles', true),
       fetchPublicFirestoreCollection('categories'),
       fetchPublicFirestoreCollection('products'),
       fetchPublicFirestoreCollection('publicAuthors'),
+      fetchPublicFirestoreCollection('redirects'),
       fetchPublicFirestoreDoc('siteSettings', 'global'),
     ]);
 
@@ -3502,12 +3994,26 @@ async function startServer() {
       '/about',
       '/contact',
       '/search',
+      '/beauty',
+      '/fashion',
+      '/home-decor',
       '/affiliate-disclosure',
       '/privacy-policy',
       '/terms-and-conditions',
       '/sitemap.xml',
       '/robots.txt',
+      '/llms.txt',
     ]);
+
+    const redirectPaths = new Set<string>();
+    for (const doc of redirectDocs) {
+      const f = doc.fields || {};
+      const active = f.active?.booleanValue ?? true;
+      const fromPath = (f.fromPath?.stringValue || '').trim();
+      const toPath = (f.toPath?.stringValue || '').trim();
+      if (!active || !fromPath || !toPath) continue;
+      redirectPaths.add(normalizeDigestPath(fromPath));
+    }
 
     for (const doc of articleDocs) {
       const f = doc.fields || {};
@@ -3516,7 +4022,9 @@ async function startServer() {
       validPaths.add(`/reviews/${slug}`);
       validPaths.add(`/blog/${slug}`);
       const cat = (f.categorySlug?.stringValue || '').trim().toLowerCase();
+      const sub = (f.subcategorySlug?.stringValue || '').trim().toLowerCase();
       if (cat) validPaths.add(`/${cat}/${slug}`);
+      if (cat && sub) validPaths.add(`/${cat}/${sub}/${slug}`);
     }
 
     for (const doc of categoryDocs) {
@@ -3534,8 +4042,14 @@ async function startServer() {
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '-')
         .replace(/^-+|-+$/g, '');
-      if (id) validPaths.add(`/authors/${id}`);
-      if (displayName) validPaths.add(`/authors/${displayName}`);
+      if (id) {
+        validPaths.add(`/authors/${id}`);
+        validPaths.add(`/authors/${id}/rss.xml`);
+      }
+      if (displayName) {
+        validPaths.add(`/authors/${displayName}`);
+        validPaths.add(`/authors/${displayName}/rss.xml`);
+      }
     }
 
     let metaDescChecked = 0;
@@ -3545,6 +4059,8 @@ async function startServer() {
     let optimalDensityCount = 0;
     let densityPointTotal = 0;
     const topWarnings: SeoDigestTopWarning[] = [];
+    const pendingArticleLinks: Array<{ title: string; paths: string[] }> = [];
+    const lpSlugsToCheck = new Set<string>();
 
     const pushWarning = (w: SeoDigestTopWarning) => {
       if (topWarnings.length < 10) topWarnings.push(w);
@@ -3644,9 +4160,10 @@ async function startServer() {
           });
         }
 
-        // Check internal href targets
+        // Collect internal href targets for validation (including /lp/:slug lookups)
         const hrefRegex = /href\s*=\s*["']([^"']+)["']/gi;
-        const seenBroken = new Set<string>();
+        const seenLinks = new Set<string>();
+        const articlePaths: string[] = [];
         let m: RegExpExecArray | null = null;
         while ((m = hrefRegex.exec(contentHtml)) !== null) {
           const rawHref = (m[1] || '').trim();
@@ -3655,7 +4172,8 @@ async function startServer() {
             rawHref.startsWith('#') ||
             rawHref.startsWith('mailto:') ||
             rawHref.startsWith('tel:') ||
-            rawHref.startsWith('javascript:')
+            rawHref.startsWith('javascript:') ||
+            rawHref.startsWith('data:')
           ) {
             continue;
           }
@@ -3672,18 +4190,24 @@ async function startServer() {
               // Ignore malformed URLs
             }
           }
-          if (!internalPath || internalPath.startsWith('/uploads/') || internalPath.startsWith('/assets/')) {
+          if (
+            !internalPath ||
+            internalPath.startsWith('/uploads/') ||
+            internalPath.startsWith('/assets/') ||
+            internalPath.startsWith('/api/')
+          ) {
             continue;
           }
-          if (!validPaths.has(internalPath) && !seenBroken.has(internalPath)) {
-            seenBroken.add(internalPath);
-            brokenLinks += 1;
-            pushWarning({
-              title,
-              issue: `Broken internal link: ${internalPath}`,
-              category: 'links',
-            });
+          if (seenLinks.has(internalPath)) continue;
+          seenLinks.add(internalPath);
+          articlePaths.push(internalPath);
+          const lpMatch = internalPath.match(/^\/lp\/([a-z0-9-]+)$/);
+          if (lpMatch && lpMatch[1]) {
+            lpSlugsToCheck.add(lpMatch[1]);
           }
+        }
+        if (articlePaths.length > 0) {
+          pendingArticleLinks.push({ title, paths: articlePaths });
         }
       }
 
@@ -3708,6 +4232,37 @@ async function startServer() {
         }
       } else {
         densityPointTotal += 80;
+      }
+    }
+
+    if (lpSlugsToCheck.size > 0) {
+      const lpList = Array.from(lpSlugsToCheck).slice(0, 50);
+      await Promise.all(
+        lpList.map(async (slug) => {
+          const published = await getCachedPublishedLandingPage(slug);
+          if (published) {
+            validPaths.add(`/lp/${slug}`);
+            return;
+          }
+          const redir = await getCachedLandingRedirect(slug);
+          if (redir) {
+            redirectPaths.add(`/lp/${slug}`);
+          }
+        })
+      );
+    }
+
+    for (const entry of pendingArticleLinks) {
+      for (const internalPath of entry.paths) {
+        if (validPaths.has(internalPath) || redirectPaths.has(internalPath)) {
+          continue;
+        }
+        brokenLinks += 1;
+        pushWarning({
+          title: entry.title,
+          issue: `Broken internal link: ${internalPath}`,
+          category: 'links',
+        });
       }
     }
 
@@ -3765,6 +4320,68 @@ async function startServer() {
     return Boolean((process.env.RESEND_API_KEY || '').trim());
   }
 
+  function formatResendError(status: number, rawBody: string): string {
+    try {
+      const parsed = JSON.parse(rawBody) as { message?: string; name?: string };
+      if (parsed.message) {
+        return `Email delivery failed (HTTP ${status}): ${parsed.message}`;
+      }
+    } catch {
+      // Fall back to raw text
+    }
+    return `Email delivery failed (HTTP ${status}): ${rawBody.slice(0, 180)}`;
+  }
+
+  async function sendResendEmailWithFallback(params: {
+    apiKey: string;
+    preferredFrom: string;
+    fallbackLabel: string;
+    to: string[];
+    subject: string;
+    html: string;
+    text: string;
+  }): Promise<{ ok: true; fromUsed: string } | { ok: false; error: string }> {
+    const postOnce = async (fromAddress: string) =>
+      fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${params.apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: fromAddress,
+          to: params.to,
+          subject: params.subject,
+          html: params.html,
+          text: params.text,
+        }),
+        signal: AbortSignal.timeout(10_000),
+      });
+
+    const resp = await postOnce(params.preferredFrom);
+    if (resp.ok) {
+      return { ok: true, fromUsed: params.preferredFrom };
+    }
+
+    const errText = await resp.text().catch(() => '');
+    const customFromSet = Boolean((process.env.SEO_DIGEST_FROM_EMAIL || '').trim());
+    const unverifiedDomain =
+      (resp.status === 403 || resp.status === 422) &&
+      /domain is not verified|verify a domain/i.test(errText);
+
+    if (unverifiedDomain && !customFromSet && !params.preferredFrom.includes('onboarding@resend.dev')) {
+      const fallbackFrom = `${params.fallbackLabel} <onboarding@resend.dev>`;
+      const retryResp = await postOnce(fallbackFrom);
+      if (retryResp.ok) {
+        return { ok: true, fromUsed: fallbackFrom };
+      }
+      const retryText = await retryResp.text().catch(() => '');
+      return { ok: false, error: formatResendError(retryResp.status, retryText) };
+    }
+
+    return { ok: false, error: formatResendError(resp.status, errText) };
+  }
+
   async function sendSeoDigestEmailViaResend(
     recipient: string,
     summary: SeoDigestSummary
@@ -3814,25 +4431,18 @@ async function startServer() {
         : ['No broken links or missing meta warnings detected.']),
     ];
 
-    const resp = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        from: fromEmail,
-        to: [recipient],
-        subject: `SoftLifePicks Weekly SEO Grade: ${summary.grade} (${summary.score}/100) · ${summary.brokenLinks} Broken Links`,
-        html,
-        text: textLines.join('\n'),
-      }),
-      signal: AbortSignal.timeout(10_000),
+    const result = await sendResendEmailWithFallback({
+      apiKey,
+      preferredFrom: fromEmail,
+      fallbackLabel: 'SoftLifePicks SEO',
+      to: [recipient],
+      subject: `SoftLifePicks Weekly SEO Grade: ${summary.grade} (${summary.score}/100) · ${summary.brokenLinks} Broken Links`,
+      html,
+      text: textLines.join('\n'),
     });
 
-    if (!resp.ok) {
-      const errText = await resp.text().catch(() => '');
-      throw new Error(`Email delivery failed (HTTP ${resp.status}): ${errText.slice(0, 180)}`);
+    if (!result.ok) {
+      throw new Error(result.error);
     }
   }
 
@@ -3985,27 +4595,18 @@ async function startServer() {
     ];
 
     try {
-      const resp = await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          from: fromEmail,
-          to: [recipient],
-          subject: `SoftLifePicks SEO Alert: ${safeAlerts.length} Ranking/Traffic Drop${safeAlerts.length === 1 ? '' : 's'} Detected`,
-          html,
-          text: textLines.join('\n'),
-        }),
-        signal: AbortSignal.timeout(10_000),
+      const result = await sendResendEmailWithFallback({
+        apiKey,
+        preferredFrom: fromEmail,
+        fallbackLabel: 'SoftLifePicks SEO',
+        to: [recipient],
+        subject: `SoftLifePicks SEO Alert: ${safeAlerts.length} Ranking/Traffic Drop${safeAlerts.length === 1 ? '' : 's'} Detected`,
+        html,
+        text: textLines.join('\n'),
       });
 
-      if (!resp.ok) {
-        const errText = await resp.text().catch(() => '');
-        res.status(502).json({
-          error: `Email delivery failed (HTTP ${resp.status}): ${errText.slice(0, 180)}`,
-        });
+      if (!result.ok) {
+        res.status(502).json({ error: result.error });
         return;
       }
 
@@ -4156,27 +4757,18 @@ async function startServer() {
     ];
 
     try {
-      const resp = await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          from: fromEmail,
-          to: recipients,
-          subject,
-          html,
-          text: textLines.join('\n'),
-        }),
-        signal: AbortSignal.timeout(10_000),
+      const result = await sendResendEmailWithFallback({
+        apiKey,
+        preferredFrom: fromEmail,
+        fallbackLabel: 'SoftLifePicks SEO',
+        to: recipients,
+        subject,
+        html,
+        text: textLines.join('\n'),
       });
 
-      if (!resp.ok) {
-        const errText = await resp.text().catch(() => '');
-        res.status(502).json({
-          error: `Email delivery failed (HTTP ${resp.status}): ${errText.slice(0, 180)}`,
-        });
+      if (!result.ok) {
+        res.status(502).json({ error: result.error });
         return;
       }
 
@@ -4191,6 +4783,236 @@ async function startServer() {
     } catch (err) {
       res.status(502).json({
         error: `Unable to send health score alert email: ${err instanceof Error ? err.message : 'network error'}`,
+      });
+    }
+  });
+
+  const cwvAlertRateMap = new Map<string, number[]>();
+  const CWV_ALERT_RATE_WINDOW_MS = 60 * 60 * 1000;
+  const CWV_ALERT_RATE_MAX = 8;
+
+  app.post('/api/performance/alerts/send-vitals-email', async (req: Request, res: Response) => {
+    const actor = await verifyAuthorizedEditorOrAdmin(req);
+    if (!actor) {
+      res.status(401).json({ error: 'Authorized editor or admin sign-in required.' });
+      return;
+    }
+
+    const nowMs = Date.now();
+    const recentHits = (cwvAlertRateMap.get(actor.uid) || []).filter(
+      (ts) => nowMs - ts < CWV_ALERT_RATE_WINDOW_MS
+    );
+    if (recentHits.length >= CWV_ALERT_RATE_MAX) {
+      res.status(429).json({
+        error: 'Rate limit reached for performance alert emails. Please wait before sending again.',
+      });
+      return;
+    }
+
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    const rawRecipients: unknown[] = Array.isArray(req.body?.recipients)
+      ? req.body.recipients
+      : typeof req.body?.recipient === 'string'
+      ? req.body.recipient.split(/[,;\n]+/)
+      : [];
+
+    const recipients = Array.from(
+      new Set(
+        rawRecipients
+          .map((item) => (typeof item === 'string' ? item.trim().toLowerCase() : ''))
+          .filter((addr) => addr.length > 0 && addr.length <= 200 && emailRegex.test(addr))
+      )
+    ).slice(0, 10);
+
+    if (recipients.length === 0) {
+      res.status(400).json({ error: 'At least one valid recipient email address is required.' });
+      return;
+    }
+
+    const allowedKeys = new Set(['lcp', 'inp', 'cls', 'fcp', 'ttfb']);
+    const rawBreaches: unknown[] = Array.isArray(req.body?.breaches) ? req.body.breaches : [];
+    const safeBreaches: Array<{
+      key: string;
+      label: string;
+      fullName: string;
+      rating: 'poor' | 'needs-improvement';
+      valueFormatted: string;
+      thresholdFormatted: string;
+      route: string;
+    }> = rawBreaches
+      .filter((b: unknown): b is Record<string, unknown> => Boolean(b && typeof b === 'object'))
+      .slice(0, 5)
+      .filter((b: Record<string, unknown>) => allowedKeys.has(String(b.key || '')))
+      .map((b: Record<string, unknown>) => ({
+        key: String(b.key),
+        label: String(b.label || b.key || 'Metric').slice(0, 16),
+        fullName: String(b.fullName || '').slice(0, 64),
+        rating: b.rating === 'poor' ? 'poor' : 'needs-improvement',
+        valueFormatted: String(b.valueFormatted || '—').slice(0, 24),
+        thresholdFormatted: String(b.thresholdFormatted || '—').slice(0, 24),
+        route: String(b.route || '/').slice(0, 180),
+      }));
+
+    const isTest = Boolean(req.body?.isTest);
+    if (!isTest && safeBreaches.length === 0) {
+      res.status(400).json({ error: 'At least one breaching Core Web Vital metric is required.' });
+      return;
+    }
+
+    const rawSlowImages: unknown[] = Array.isArray(req.body?.slowImages) ? req.body.slowImages : [];
+    const safeSlowImages: Array<{
+      label: string;
+      route: string;
+      durationFormatted: string;
+      sizeFormatted: string;
+    }> = rawSlowImages
+      .filter((img: unknown): img is Record<string, unknown> => Boolean(img && typeof img === 'object'))
+      .slice(0, 5)
+      .map((img: Record<string, unknown>) => ({
+        label: String(img.label || 'Image asset').slice(0, 80),
+        route: String(img.route || '/').slice(0, 120),
+        durationFormatted: String(img.durationFormatted || '—').slice(0, 24),
+        sizeFormatted: String(img.sizeFormatted || '—').slice(0, 24),
+      }));
+
+    if (!isEmailProviderConfigured()) {
+      res.status(503).json({
+        error:
+          'Email delivery is not configured yet. Add RESEND_API_KEY in Settings > Secrets to enable automated Core Web Vitals emails.',
+      });
+      return;
+    }
+
+    const apiKey = (process.env.RESEND_API_KEY || '').trim();
+    const fromEmail =
+      (process.env.SEO_DIGEST_FROM_EMAIL || '').trim() ||
+      'SoftLifePicks Performance <seo@softlifepicks.com>';
+
+    const poorCount = safeBreaches.filter((b) => b.rating === 'poor').length;
+    const summaryLabel = isTest
+      ? 'Test Verification Alert'
+      : poorCount > 0
+      ? `${poorCount} Poor & ${safeBreaches.length - poorCount} Needs Work`
+      : `${safeBreaches.length} Metric${safeBreaches.length === 1 ? '' : 's'} Below Good Threshold`;
+
+    const breachRowsHtml =
+      safeBreaches.length > 0
+        ? safeBreaches
+            .map((b) => {
+              const color = b.rating === 'poor' ? '#9E3535' : '#6B4F1D';
+              const bg = b.rating === 'poor' ? '#FDF2F2' : '#FFFBF2';
+              const statusText = b.rating === 'poor' ? 'Poor' : 'Needs Work';
+              return `<tr>
+                <td style="padding:10px 12px;border-bottom:1px solid #EFE8E1;font-family:Arial,sans-serif;font-size:13px;color:#34312F;">
+                  <strong>${escapeDigestHtml(b.label)}</strong>${b.fullName ? ` <span style="color:#7B736C;font-size:11px;">(${escapeDigestHtml(b.fullName)})</span>` : ''}
+                  <div style="font-size:11px;color:#8C715B;margin-top:2px;">Route: ${escapeDigestHtml(b.route)}</div>
+                </td>
+                <td style="padding:10px 12px;border-bottom:1px solid #EFE8E1;font-family:Arial,sans-serif;font-size:13px;font-weight:700;color:${color};text-align:right;white-space:nowrap;">
+                  ${escapeDigestHtml(b.valueFormatted)}
+                  <div style="font-size:10px;font-weight:400;color:#7B736C;">Target &le; ${escapeDigestHtml(b.thresholdFormatted)}</div>
+                </td>
+                <td style="padding:10px 12px;border-bottom:1px solid #EFE8E1;text-align:right;white-space:nowrap;">
+                  <span style="display:inline-block;padding:2px 8px;border-radius:4px;background:${bg};color:${color};font-family:Arial,sans-serif;font-size:10px;font-weight:700;text-transform:uppercase;">${statusText}</span>
+                </td>
+              </tr>`;
+            })
+            .join('')
+        : `<tr><td colspan="3" style="padding:14px 12px;font-family:Arial,sans-serif;font-size:13px;color:#2D5F36;">All measured Core Web Vitals are currently meeting Good thresholds. This email confirms your alert delivery is connected.</td></tr>`;
+
+    const slowImagesHtml =
+      safeSlowImages.length > 0
+        ? `<div style="margin-top:20px;">
+            <h2 style="font-family:Georgia,serif;font-size:16px;margin:0 0 8px;color:#34312F;">Slowest Images Detected</h2>
+            <ul style="margin:0;padding:0;list-style:none;">
+              ${safeSlowImages
+                .map(
+                  (img) => `<li style="padding:8px 10px;margin-bottom:6px;background:#FAF7F4;border:1px solid #EFE8E1;border-radius:8px;font-family:Arial,sans-serif;font-size:12px;color:#34312F;">
+                    <strong>${escapeDigestHtml(img.label)}</strong> &mdash; ${escapeDigestHtml(img.durationFormatted)} (${escapeDigestHtml(img.sizeFormatted)}) on ${escapeDigestHtml(img.route)}
+                  </li>`
+                )
+                .join('')}
+            </ul>
+          </div>`
+        : '';
+
+    const subject = isTest
+      ? '[Test] SoftLifePicks Core Web Vitals Alert Check'
+      : `SoftLifePicks Speed Alert: ${safeBreaches.map((b) => b.label).join(', ')} Below Good Threshold`;
+
+    const html = `<!doctype html><html><body style="font-family:Georgia,serif;background:#FAF7F4;margin:0;padding:24px;color:#34312F;">
+      <div style="max-width:620px;margin:0 auto;background:#FFFFFF;border:1px solid #EAE1D8;border-radius:16px;padding:28px;">
+        <p style="font-family:Arial,sans-serif;font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:#8C715B;margin:0 0 8px;">SoftLifePicks &middot; Core Web Vitals Monitor${isTest ? ' (Test)' : ''}</p>
+        <h1 style="font-size:23px;margin:0 0 8px;color:#34312F;">${escapeDigestHtml(summaryLabel)}</h1>
+        <p style="font-family:Arial,sans-serif;font-size:13px;color:#6B645E;margin:0 0 18px;line-height:1.5;">
+          ${isTest ? 'Your automated Core Web Vitals email alert channel is active.' : 'One or more measured Core Web Vitals dropped below Google\'s recommended Good thresholds.'}
+        </p>
+        <table style="width:100%;border-collapse:collapse;border:1px solid #EAE1D8;border-radius:10px;overflow:hidden;">
+          <thead>
+            <tr style="background:#FAF7F4;">
+              <th style="padding:9px 12px;text-align:left;font-family:Arial,sans-serif;font-size:11px;text-transform:uppercase;letter-spacing:0.05em;color:#7B736C;">Metric</th>
+              <th style="padding:9px 12px;text-align:right;font-family:Arial,sans-serif;font-size:11px;text-transform:uppercase;letter-spacing:0.05em;color:#7B736C;">Measured</th>
+              <th style="padding:9px 12px;text-align:right;font-family:Arial,sans-serif;font-size:11px;text-transform:uppercase;letter-spacing:0.05em;color:#7B736C;">Status</th>
+            </tr>
+          </thead>
+          <tbody>${breachRowsHtml}</tbody>
+        </table>
+        ${slowImagesHtml}
+        <p style="font-family:Arial,sans-serif;font-size:12px;color:#7B736C;margin:20px 0 0;line-height:1.5;">
+          Open Admin &rarr; <strong>Overview</strong> &rarr; <strong>Performance &amp; Core Web Vitals</strong> to inspect affected routes and image loading speeds.
+        </p>
+      </div>
+    </body></html>`;
+
+    const textLines = [
+      `SoftLifePicks Core Web Vitals Alert${isTest ? ' (Test)' : ''}`,
+      summaryLabel,
+      '',
+      ...(safeBreaches.length > 0
+        ? safeBreaches.map(
+            (b) =>
+              `- ${b.label}: ${b.valueFormatted} (Target <= ${b.thresholdFormatted}) [${b.rating.toUpperCase()}] on ${b.route}`
+          )
+        : ['All measured Core Web Vitals currently meet Good thresholds.']),
+      ...(safeSlowImages.length > 0
+        ? [
+            '',
+            'Slowest Images:',
+            ...safeSlowImages.map(
+              (img) => `- ${img.label}: ${img.durationFormatted} (${img.sizeFormatted}) on ${img.route}`
+            ),
+          ]
+        : []),
+    ];
+
+    try {
+      const result = await sendResendEmailWithFallback({
+        apiKey,
+        preferredFrom: fromEmail,
+        fallbackLabel: 'SoftLifePicks Performance',
+        to: recipients,
+        subject,
+        html,
+        text: textLines.join('\n'),
+      });
+
+      if (!result.ok) {
+        res.status(502).json({ error: result.error });
+        return;
+      }
+
+      recentHits.push(nowMs);
+      cwvAlertRateMap.set(actor.uid, recentHits);
+
+      res.json({
+        ok: true,
+        sentAt: new Date().toISOString(),
+        recipients,
+        breachCount: safeBreaches.length,
+        isTest,
+      });
+    } catch (err) {
+      res.status(502).json({
+        error: `Unable to send Core Web Vitals alert email: ${err instanceof Error ? err.message : 'network error'}`,
       });
     }
   });
@@ -5497,6 +6319,18 @@ async function startServer() {
               getCachedSiteTagsLight(),
               lpSlug ? getCachedPublishedLandingPage(lpSlug) : Promise.resolve(null),
             ]);
+
+            if (lpSlug && !lpData) {
+              const redir = await getCachedLandingRedirect(lpSlug);
+              if (redir) {
+                const qIndex = req.originalUrl.indexOf('?');
+                const qs = qIndex >= 0 ? req.originalUrl.slice(qIndex) : '';
+                const location = qs && !redir.toPath.includes('?') ? `${redir.toPath}${qs}` : redir.toPath;
+                res.redirect(redir.statusCode, location);
+                return;
+              }
+            }
+
             const extraHead: string[] = [];
 
             if (lpData) {

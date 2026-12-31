@@ -36,6 +36,25 @@ const BUNDLED_IMAGE_WEBP_MAP: Record<string, { webp: string; srcSet?: string }> 
   },
 };
 
+function buildUnsplashResponsiveSrcSet(rawSrc: string): string | undefined {
+  if (!rawSrc || !/^https:\/\/images\.unsplash\.com\//i.test(rawSrc)) return undefined;
+  try {
+    const widths = [400, 640, 960, 1280];
+    return widths
+      .map((w) => {
+        const u = new URL(rawSrc);
+        u.searchParams.set('auto', 'format');
+        u.searchParams.set('fit', 'crop');
+        u.searchParams.set('w', String(w));
+        if (!u.searchParams.has('q')) u.searchParams.set('q', '78');
+        return `${u.toString()} ${w}w`;
+      })
+      .join(', ');
+  } catch {
+    return undefined;
+  }
+}
+
 export function EditorialImage({
   src,
   alt,
@@ -43,7 +62,7 @@ export function EditorialImage({
   eager = false,
   fetchPriority,
   fallbackTitle,
-  sizes,
+  sizes = '(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw',
   width,
   height,
 }: EditorialImageProps) {
@@ -71,9 +90,13 @@ export function EditorialImage({
   }
 
   const webpEntry = BUNDLED_IMAGE_WEBP_MAP[src.split(/[?#]/)[0]];
+  const unsplashSrcSet = webpEntry ? undefined : buildUnsplashResponsiveSrcSet(src);
+
   const imgEl = (
     <img
       src={src}
+      srcSet={unsplashSrcSet}
+      sizes={unsplashSrcSet ? sizes : undefined}
       alt={safeAlt}
       width={width}
       height={height}

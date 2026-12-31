@@ -399,6 +399,7 @@ export function AdminDashboardPage() {
             articles={adminArticles}
             products={products}
             categories={categories}
+            mediaItems={mediaItems}
             affiliateLinks={affiliateLinks}
             subscribers={subscribers}
             activityLogs={activityLogs}
@@ -515,7 +516,12 @@ export function AdminDashboardPage() {
         )}
 
         {section === 'media' && (
-          <AdminMediaView mediaItems={mediaItems} onRefresh={handleRefreshAll} />
+          <AdminMediaView
+            mediaItems={mediaItems}
+            articles={adminArticles}
+            products={products}
+            onRefresh={handleRefreshAll}
+          />
         )}
 
         {section === 'homepage' && role === 'super_admin' && (

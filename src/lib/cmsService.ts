@@ -1657,10 +1657,13 @@ export async function saveMediaItem(item: MediaItem, isNew: boolean): Promise<vo
 
   try {
     let shouldCreate = isNew;
+    let existing: Partial<MediaItem> | null = null;
     if (!shouldCreate) {
       const existingSnap = await getDoc(docRef);
       if (!existingSnap.exists()) {
         shouldCreate = true;
+      } else {
+        existing = existingSnap.data() as Partial<MediaItem>;
       }
     }
 
@@ -1678,12 +1681,26 @@ export async function saveMediaItem(item: MediaItem, isNew: boolean): Promise<vo
       });
       await logActivity('Added media', 'Media', cleanFilename);
     } else {
-      const updateFields: Record<string, string> = {
+      const cleanSizeBytes = Number.isFinite(Number(item.sizeBytes))
+        ? Math.max(0, Math.round(Number(item.sizeBytes)))
+        : 0;
+      const updateFields: Record<string, string | number> = {
         altText: cleanAlt,
         filename: cleanFilename,
       };
-      if (cleanUrl) {
+      if (cleanUrl && (!existing || existing.url !== cleanUrl)) {
         updateFields.url = cleanUrl;
+      }
+      if (cleanMime && existing && existing.mimeType !== cleanMime) {
+        updateFields.mimeType = cleanMime;
+      }
+      if (
+        Number.isFinite(Number(item.sizeBytes)) &&
+        cleanSizeBytes > 0 &&
+        existing &&
+        Number(existing.sizeBytes) !== cleanSizeBytes
+      ) {
+        updateFields.sizeBytes = cleanSizeBytes;
       }
       await updateDoc(docRef, updateFields);
       await logActivity('Updated media details', 'Media', cleanFilename);

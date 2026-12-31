@@ -17,6 +17,7 @@ import {
   Search,
   ShieldCheck,
   Sparkles,
+  Wand2,
   X,
   XCircle,
 } from 'lucide-react';
@@ -49,6 +50,13 @@ import {
 } from '../../lib/seoGradeHistory';
 import { SeoEmailDigestCard } from './SeoEmailDigestCard';
 import { SeoGradeTrendChart } from './SeoGradeTrendChart';
+import { SeoLinkAutoFixPanel } from './SeoLinkAutoFixPanel';
+import {
+  buildLinkFixPlan,
+  type LinkFixApplyResult,
+  type LinkFixCandidate,
+  type LinkFixPlan,
+} from '../../lib/seoLinkAutoFix';
 import type {
   Article,
   Category,
@@ -196,8 +204,11 @@ export function SeoHealthAuditCard({
   const [aiNotice, setAiNotice] = useState<string | null>(null);
   const [proposals, setProposals] = useState<SeoAutoFixProposal[]>([]);
 
-  const { authReady, isAuthorizedTeamMember, role } = useAuth();
+  const { authReady, firebaseUser, isAuthorizedTeamMember, role } = useAuth();
   const canSaveSnapshots = role === 'super_admin' || role === 'editor';
+
+  // Automated Link Fixer state
+  const [linkFixPlan, setLinkFixPlan] = useState<LinkFixPlan | null>(null);
 
   // Historical SEO grade snapshots state
   const [snapshots, setSnapshots] = useState<SeoAuditSnapshot[]>([]);
@@ -489,6 +500,82 @@ export function SeoHealthAuditCard({
     }
   };
 
+  const handleOpenLinkAutoFix = () => {
+    setAiError(null);
+    setAiNotice(null);
+    const plan = buildLinkFixPlan({
+      articles,
+      categories,
+      products,
+      authors,
+      redirects,
+      role,
+      currentUid: firebaseUser?.uid || null,
+    });
+    setLinkFixPlan(plan);
+  };
+
+  const handleUpdateLinkFixItems = (nextItems: LinkFixCandidate[]) => {
+    setLinkFixPlan((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        items: nextItems,
+      };
+    });
+  };
+
+  const handleLinkFixesApplied = async (result: LinkFixApplyResult) => {
+    if (onRefresh) {
+      await onRefresh();
+    }
+    setReviewLinkScan(null);
+    setLinkFixPlan(null);
+    pendingAutoRecordRef.current = 'autofix';
+    setAuditTick((n) => n + 1);
+
+    const parts: string[] = [];
+    if (result.rewrittenLinks > 0) {
+      parts.push(
+        `rewrote ${result.rewrittenLinks} ${result.rewrittenLinks === 1 ? 'link' : 'links'}`
+      );
+    }
+    if (result.unlinkedLinks > 0) {
+      parts.push(
+        `unlinked ${result.unlinkedLinks} broken ${result.unlinkedLinks === 1 ? 'link' : 'links'}`
+      );
+    }
+    if (result.updatedArticles > 0) {
+      parts.push(
+        `${result.updatedArticles} ${result.updatedArticles === 1 ? 'article' : 'articles'} saved`
+      );
+    }
+    if (result.updatedProducts > 0) {
+      parts.push(
+        `${result.updatedProducts} ${result.updatedProducts === 1 ? 'product' : 'products'} updated`
+      );
+    }
+    if (result.createdRedirects > 0) {
+      parts.push(
+        `${result.createdRedirects} 301 ${result.createdRedirects === 1 ? 'redirect' : 'redirects'} created`
+      );
+    }
+
+    if (parts.length > 0) {
+      setAiNotice(`Link Auto-Fix complete: ${parts.join(', ')}. SEO grade refreshed.`);
+    } else if (result.failed.length === 0) {
+      setAiNotice('No links needed updating.');
+    }
+
+    if (result.failed.length > 0) {
+      setAiError(
+        `${result.failed.length} ${result.failed.length === 1 ? 'item' : 'items'} could not be saved: ${result.failed
+          .map((f) => `${f.entityLabel} (${f.error})`)
+          .join('; ')}`
+      );
+    }
+  };
+
   const tone = getScoreTone(report.score);
   const avgReadTone = getReadabilityTone(report.readability.avgLabel);
   const gradeSummary = report.gradeSummary;
@@ -527,6 +614,16 @@ export function SeoHealthAuditCard({
               </span>
             </button>
           )}
+          <button
+            type="button"
+            onClick={handleOpenLinkAutoFix}
+            disabled={aiGenerating || aiApplying || scanningLinks}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#2D5F36] hover:bg-[#234C2B] text-white text-xs font-medium disabled:opacity-60 cursor-pointer transition-colors"
+            title="Automatically detect and fix broken paths, redirects, and moved URLs"
+          >
+            <Wand2 className="w-3.5 h-3.5" />
+            <span>{linkCount > 0 ? `Auto-Fix Links (${linkCount})` : 'Auto-Fix Links'}</span>
+          </button>
           <button
             type="button"
             onClick={handleRescanReviewLinks}
@@ -664,18 +761,28 @@ export function SeoHealthAuditCard({
 
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               {reviewLinkScan.issues.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setReviewsAltOrBrokenOnly(false);
-                    setActiveTab('issues');
-                    setCategoryFilter('links');
-                    setSeverityFilter('all');
-                  }}
-                  className="px-3 py-1 rounded-full bg-white border border-[#DFD5CA] text-[11px] font-medium text-[#34312F] hover:border-[#8C715B] cursor-pointer"
-                >
-                  Filter in Table
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={handleOpenLinkAutoFix}
+                    className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[#2D5F36] hover:bg-[#234C2B] text-white text-[11px] font-medium cursor-pointer transition-colors"
+                  >
+                    <Wand2 className="w-3 h-3" />
+                    <span>Auto-Fix Links</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReviewsAltOrBrokenOnly(false);
+                      setActiveTab('issues');
+                      setCategoryFilter('links');
+                      setSeverityFilter('all');
+                    }}
+                    className="px-3 py-1 rounded-full bg-white border border-[#DFD5CA] text-[11px] font-medium text-[#34312F] hover:border-[#8C715B] cursor-pointer"
+                  >
+                    Filter in Table
+                  </button>
+                </>
               )}
               <button
                 type="button"
@@ -728,6 +835,20 @@ export function SeoHealthAuditCard({
             </div>
           )}
         </div>
+      )}
+
+      {/* Automated Link Fixer Panel */}
+      {linkFixPlan && (
+        <SeoLinkAutoFixPanel
+          plan={linkFixPlan}
+          articles={articles}
+          products={products}
+          redirects={redirects}
+          canCreateRedirects={canSaveSnapshots}
+          onUpdateItems={handleUpdateLinkFixItems}
+          onDismiss={() => setLinkFixPlan(null)}
+          onApplied={handleLinkFixesApplied}
+        />
       )}
 
       {/* AI Auto-Fix Review & Apply Panel */}

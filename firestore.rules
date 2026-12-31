@@ -1187,7 +1187,7 @@ service cloud.firestore {
         && incoming().uploadedBy == existing().uploadedBy
         && incoming().createdAt == existing().createdAt
         && (
-          ((isSuperAdmin() || isEditor()) && incoming().diff(existing()).affectedKeys().hasOnly(['altText', 'filename', 'url']))
+          ((isSuperAdmin() || isEditor()) && incoming().diff(existing()).affectedKeys().hasOnly(['altText', 'filename', 'url', 'mimeType', 'sizeBytes']))
           || (incoming().uploadedBy == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['altText', 'filename']))
         );
       allow delete: if isValidId(mediaId) && (isSuperAdmin() || isEditor() || (isAuthor() && existing().uploadedBy == request.auth.uid));

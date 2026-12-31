@@ -1,12 +1,13 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { MouseEvent as ReactMouseEvent } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Eye, Lock } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useSiteData } from '../context/SiteDataContext';
 import { useAds } from '../context/AdContext';
 import {
   fetchLandingPageBySlug,
+  lookupLandingRedirectTarget,
   readCachedLandingPage,
   readSsrInjectedLandingPage,
   recordLandingPageAbConversion,
@@ -15,6 +16,7 @@ import {
   resolveLandingVariantForVisitor,
 } from '../lib/landingPageService';
 import { buildVariantPageSnapshot } from '../lib/landingPageAbMath';
+import { captureLandingUtmParams } from '../lib/utmTracking';
 import { LandingPageRenderer } from '../components/landing/LandingPageRenderer';
 import type {
   LandingHeatmapTargetKind,
@@ -32,11 +34,18 @@ function readInitialLandingPage(slug: string): LandingPage | null {
 
 export function LandingPageView() {
   const { slug = '' } = useParams<{ slug: string }>();
+  const location = useLocation();
+  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { role, authReady } = useAuth();
   const { ensureCatalogLoaded } = useSiteData();
   const { ensureAdsLoaded } = useAds();
   const trackWrapperRef = useRef<HTMLDivElement | null>(null);
+
+  const utmParams = useMemo(
+    () => captureLandingUtmParams(slug, location.search),
+    [slug, location.search]
+  );
 
   const initialPage = useMemo(() => readInitialLandingPage(slug), [slug]);
   const [page, setPage] = useState<LandingPage | null>(initialPage);
@@ -54,7 +63,7 @@ export function LandingPageView() {
   const variantParam = searchParams.get('variant');
 
   // 1) Fetch landing page IMMEDIATELY on mount without blocking on Firebase Auth.
-  // Public visitors see content instantly (from SSR payload/cache or single Firestore read).
+  // If no page exists at this slug, check for an automatic old-slug redirect (preserving UTM params).
   useEffect(() => {
     let active = true;
     const hydrated = readInitialLandingPage(slug);
@@ -74,9 +83,27 @@ export function LandingPageView() {
     }
 
     fetchLandingPageBySlug(slug)
-      .then((result) => {
+      .then(async (result) => {
         if (!active) return;
-        setPage(result);
+        if (result) {
+          setPage(result);
+          setLoading(false);
+          return;
+        }
+        // Only check old-slug redirects when the slug itself wasn't found.
+        const redirectTarget = await lookupLandingRedirectTarget(slug);
+        if (!active) return;
+        if (redirectTarget) {
+          const nextPath =
+            location.search && !redirectTarget.includes('?')
+              ? `${redirectTarget}${location.search}`
+              : redirectTarget;
+          if (nextPath !== `${location.pathname}${location.search}`) {
+            navigate(nextPath, { replace: true });
+            return;
+          }
+        }
+        setPage(null);
         setLoading(false);
       })
       .catch(() => {
@@ -90,7 +117,7 @@ export function LandingPageView() {
     return () => {
       active = false;
     };
-  }, [slug]);
+  }, [slug, location.pathname, location.search, navigate]);
 
   // 2) Once authReady resolves, retry ONCE if initial unauthenticated read returned null
   // and the visitor is actually a signed-in admin/editor previewing a draft.
@@ -353,6 +380,7 @@ export function LandingPageView() {
           <LandingPageRenderer
             page={effectivePage}
             variantTag={page.abTest?.enabled ? assignedVariant : undefined}
+            utmParams={utmParams}
             onConversionClick={handleConversionClick}
           />
         </div>
@@ -376,6 +404,7 @@ export function LandingPageView() {
               <LandingPageRenderer
                 page={effectivePage}
                 variantTag={page.abTest?.enabled ? assignedVariant : undefined}
+                utmParams={utmParams}
                 onConversionClick={handleConversionClick}
               />
             </div>

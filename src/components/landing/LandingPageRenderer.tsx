@@ -3,6 +3,11 @@ import { ArrowRight, ChevronDown, ExternalLink, Quote, Sparkles } from 'lucide-r
 import { trackAffiliateClick } from '../../lib/cmsService';
 import { sanitizeLandingUrl } from '../../lib/landingPageService';
 import { sanitizeEditorialHtml } from '../../lib/sanitizeHtml';
+import {
+  emitLandingCtaGtagEvent,
+  formatAttributedClickSource,
+  type UtmParams,
+} from '../../lib/utmTracking';
 import { LandingPageHeatmapCanvas } from './LandingPageHeatmapCanvas';
 import type {
   LandingButtonStyle,
@@ -20,6 +25,7 @@ interface LandingPageRendererProps {
   previewMode?: boolean;
   forceCompact?: boolean;
   variantTag?: 'A' | 'B';
+  utmParams?: UtmParams;
   onConversionClick?: () => void;
   heatmapOverlay?: LandingHeatmapOverlayConfig;
 }
@@ -68,6 +74,7 @@ function LandingActionButton({
   pageSlug,
   previewMode,
   variantTag,
+  utmParams,
   onConversionClick,
   productId,
   productName,
@@ -79,6 +86,7 @@ function LandingActionButton({
   pageSlug: string;
   previewMode?: boolean;
   variantTag?: 'A' | 'B';
+  utmParams?: UtmParams;
   onConversionClick?: () => void;
   productId?: string;
   productName?: string;
@@ -103,20 +111,33 @@ function LandingActionButton({
         }
       : { backgroundColor: theme.accentColor, color: theme.accentTextColor };
 
-  const baseClass = `inline-flex items-center justify-center gap-2 px-6 py-3 text-sm font-medium transition-opacity hover:opacity-90 ${radius} ${
+  const baseClass = `inline-flex items-center justify-center gap-2 min-h-[44px] px-6 py-3 text-sm font-medium transition-opacity hover:opacity-90 ${radius} ${
     variant === 'secondary' ? 'border' : 'shadow-sm'
   } ${className}`;
 
   const handleClick = () => {
     if (previewMode) return;
     onConversionClick?.();
+    emitLandingCtaGtagEvent({
+      slug: pageSlug,
+      variant: variantTag,
+      label,
+      isAffiliate: isAff,
+      utm: utmParams,
+    });
     if (!isAff) return;
+    const baseSrc = variantTag ? `lp-ab-${variantTag.toLowerCase()}` : 'landing-page';
+    const attributedSource = utmParams
+      ? formatAttributedClickSource(baseSrc, utmParams)
+      : variantTag
+      ? `landing-page-ab-${variantTag.toLowerCase()}`
+      : 'landing-page';
     void trackAffiliateClick({
       affiliateLinkId: button.affiliateLinkId || undefined,
       productId: productId || undefined,
       productName: productName || label,
       articleSlug: variantTag ? `lp-${pageSlug}-${variantTag.toLowerCase()}` : `lp-${pageSlug}`,
-      source: variantTag ? `landing-page-ab-${variantTag.toLowerCase()}` : 'landing-page',
+      source: attributedSource,
     });
   };
 
@@ -219,6 +240,7 @@ export function LandingPageRenderer({
   previewMode = false,
   forceCompact = false,
   variantTag,
+  utmParams,
   onConversionClick,
   heatmapOverlay,
 }: LandingPageRendererProps) {
@@ -292,6 +314,7 @@ export function LandingPageRenderer({
                     pageSlug={page.slug}
                     previewMode={previewMode}
                     variantTag={variantTag}
+                    utmParams={utmParams}
                     onConversionClick={onConversionClick}
                   />
                   {block.secondaryCta?.text && (
@@ -360,6 +383,7 @@ export function LandingPageRenderer({
                         pageSlug={page.slug}
                         previewMode={previewMode}
                         variantTag={variantTag}
+                        utmParams={utmParams}
                         onConversionClick={onConversionClick}
                       />
                     )}

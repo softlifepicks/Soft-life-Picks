@@ -18,6 +18,7 @@ import { logActivity } from './cmsService';
 import { sanitizeEditorialHtml } from './sanitizeHtml';
 import { isSafeHttpUrl, slugify } from './seo';
 import { toUtcDateKey } from './landingPageAbMath';
+import type { RedirectRule } from '../types/cms';
 import type {
   LandingAbStatus,
   LandingBlockType,
@@ -829,6 +830,13 @@ export async function saveLandingPage(
         // Non-blocking if stats doc does not exist or rules restrict copy
       }
 
+      // Automatically create a 301 redirect from the old slug to the new slug and flatten chains.
+      try {
+        await upsertLandingSlugRedirect(normalizedOldSlug, cleanSlug);
+      } catch (redirErr) {
+        console.warn('Auto landing redirect skipped:', redirErr);
+      }
+
       await logActivity(
         'renamed landing page URL',
         'landing-page',
@@ -919,6 +927,183 @@ export async function cloneLandingPageWithSlug(
     },
     { isNew: true }
   );
+}
+
+// =========================================================================
+// Old-Slug 301 Redirect Helpers (reuses existing `redirects` collection)
+// =========================================================================
+
+export function buildLandingRedirectId(rawSlug: string): string {
+  const clean = normalizeLandingSlug(rawSlug);
+  const base = `lp-redir-${clean}`.replace(/[^a-zA-Z0-9_-]/g, '');
+  if (base.length <= 128) return base;
+  let hash = 0;
+  for (let i = 0; i < clean.length; i += 1) {
+    hash = ((hash << 5) - hash + clean.charCodeAt(i)) | 0;
+  }
+  const suffix = Math.abs(hash).toString(36).slice(0, 8);
+  return `${base.slice(0, 119)}-${suffix}`;
+}
+
+async function upsertLandingSlugRedirect(oldSlug: string, newSlug: string): Promise<void> {
+  const fromPath = buildLandingPagePath(oldSlug);
+  const toPath = buildLandingPagePath(newSlug);
+  if (fromPath === toPath) return;
+
+  const newRedirectId = buildLandingRedirectId(oldSlug);
+  const targetSelfId = buildLandingRedirectId(newSlug);
+
+  // If renaming back to an older slug, remove any obsolete self-redirect.
+  await deleteDoc(doc(db, 'redirects', targetSelfId)).catch(() => {});
+
+  // Flatten any existing redirects pointing to the old slug so there are no multi-hop chains.
+  try {
+    const chainSnap = await getDocs(
+      query(collection(db, 'redirects'), where('toPath', '==', fromPath), limit(25))
+    );
+    if (!chainSnap.empty) {
+      const batch = writeBatch(db);
+      for (const d of chainSnap.docs) {
+        const data = d.data() as Partial<RedirectRule>;
+        if (data.fromPath === toPath) {
+          batch.delete(d.ref);
+        } else {
+          batch.update(d.ref, {
+            toPath,
+            active: true,
+            statusCode: 301,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+      await batch.commit();
+    }
+  } catch {
+    // Non-blocking chain flatten
+  }
+
+  const ref = doc(db, 'redirects', newRedirectId);
+  const existing = await getDoc(ref);
+  if (existing.exists()) {
+    await updateDoc(ref, {
+      fromPath,
+      toPath,
+      statusCode: 301,
+      active: true,
+      updatedAt: serverTimestamp(),
+    });
+  } else {
+    await setDoc(ref, {
+      id: newRedirectId,
+      fromPath,
+      toPath,
+      statusCode: 301,
+      active: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+}
+
+export async function lookupLandingRedirectTarget(rawOldSlug: string): Promise<string | null> {
+  const slug = normalizeLandingSlug(rawOldSlug);
+  if (!isValidLandingSlug(slug)) return null;
+  const fromPath = buildLandingPagePath(slug);
+
+  // Fast path: 1 direct document lookup by deterministic ID.
+  try {
+    const directSnap = await getDoc(doc(db, 'redirects', buildLandingRedirectId(slug)));
+    if (directSnap.exists()) {
+      const rule = directSnap.data() as Partial<RedirectRule>;
+      if (rule.active && rule.toPath && rule.toPath !== fromPath) {
+        return rule.toPath;
+      }
+    }
+  } catch {
+    // Fall through to query fallback
+  }
+
+  // Fallback for manually created redirects in SEO Settings.
+  try {
+    const q = query(
+      collection(db, 'redirects'),
+      where('fromPath', '==', fromPath),
+      limit(5)
+    );
+    const snap = await getDocs(q);
+    for (const d of snap.docs) {
+      const rule = d.data() as Partial<RedirectRule>;
+      if (rule.active && rule.toPath && rule.toPath !== fromPath) {
+        return rule.toPath;
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export async function fetchLandingRedirectsForTarget(rawSlug: string): Promise<RedirectRule[]> {
+  const slug = normalizeLandingSlug(rawSlug);
+  if (!isValidLandingSlug(slug)) return [];
+  const toPath = buildLandingPagePath(slug);
+  try {
+    const q = query(
+      collection(db, 'redirects'),
+      where('toPath', '==', toPath),
+      limit(30)
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => d.data() as RedirectRule);
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchAllLandingRedirects(): Promise<RedirectRule[]> {
+  try {
+    const snap = await getDocs(query(collection(db, 'redirects'), limit(200)));
+    return snap.docs
+      .map((d) => d.data() as RedirectRule)
+      .filter((r) => typeof r.fromPath === 'string' && r.fromPath.startsWith('/lp/'));
+  } catch {
+    return [];
+  }
+}
+
+export async function createManualLandingRedirect(
+  rawFromSlug: string,
+  rawToSlug: string
+): Promise<RedirectRule> {
+  const fromSlug = normalizeLandingSlug(rawFromSlug);
+  const toSlug = normalizeLandingSlug(rawToSlug);
+  if (!isValidLandingSlug(fromSlug) || !isValidLandingSlug(toSlug)) {
+    throw new Error('Please enter valid old and target URL slugs.');
+  }
+  if (fromSlug === toSlug) {
+    throw new Error('The old slug and target slug cannot be the same.');
+  }
+  await upsertLandingSlugRedirect(fromSlug, toSlug);
+  const id = buildLandingRedirectId(fromSlug);
+  const fromPath = buildLandingPagePath(fromSlug);
+  const toPath = buildLandingPagePath(toSlug);
+  await logActivity('created landing page redirect', 'landing-page', `${fromPath} → ${toPath}`);
+  return {
+    id,
+    fromPath,
+    toPath,
+    statusCode: 301,
+    active: true,
+  };
+}
+
+export async function deleteLandingRedirectById(id: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'redirects', id));
+    await logActivity('deleted landing page redirect', 'landing-page', id);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `redirects/${id}`);
+  }
 }
 
 export async function toggleLandingPageStatus(

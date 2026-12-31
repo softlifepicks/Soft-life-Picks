@@ -137,18 +137,28 @@ const STATIC_VALID_PATHS = new Set([
   '/about',
   '/contact',
   '/search',
+  '/beauty',
+  '/fashion',
+  '/home-decor',
   '/affiliate-disclosure',
   '/privacy-policy',
   '/terms-and-conditions',
   '/sitemap.xml',
   '/robots.txt',
+  '/llms.txt',
 ]);
 
 function normalizePath(rawPath: string): string {
   const withoutHash = rawPath.split('#')[0] || '';
   const withoutQuery = withoutHash.split('?')[0] || '';
   if (!withoutQuery) return '/';
-  const withSlash = withoutQuery.startsWith('/') ? withoutQuery : `/${withoutQuery}`;
+  let decoded = withoutQuery;
+  try {
+    decoded = decodeURIComponent(withoutQuery);
+  } catch {
+    decoded = withoutQuery;
+  }
+  const withSlash = decoded.startsWith('/') ? decoded : `/${decoded}`;
   const cleaned = withSlash.length > 1 ? withSlash.replace(/\/+$/, '') : '/';
   return cleaned.toLowerCase();
 }
@@ -412,8 +422,14 @@ function buildInternalRouteRegistry(input: {
   authors.forEach((author) => {
     const nameSlug = slugify(author.displayName || '');
     const idSlug = (author.id || '').trim().toLowerCase();
-    if (nameSlug) validPaths.add(`/authors/${nameSlug}`);
-    if (idSlug) validPaths.add(`/authors/${idSlug}`);
+    if (nameSlug) {
+      validPaths.add(`/authors/${nameSlug}`);
+      validPaths.add(`/authors/${nameSlug}/rss.xml`);
+    }
+    if (idSlug) {
+      validPaths.add(`/authors/${idSlug}`);
+      validPaths.add(`/authors/${idSlug}/rss.xml`);
+    }
   });
 
   const activeRedirectsByFrom = new Map<string, string>();
@@ -457,7 +473,13 @@ export function scanPublishedReviewInternalLinks(input: {
     hrefs.forEach((rawHref) => {
       const internalPath = extractInternalPath(rawHref);
       if (!internalPath) return;
-      if (internalPath.startsWith('/uploads/') || internalPath.startsWith('/assets/')) return;
+      if (
+        internalPath.startsWith('/uploads/') ||
+        internalPath.startsWith('/assets/') ||
+        internalPath.startsWith('/api/')
+      ) {
+        return;
+      }
       totalLinksChecked += 1;
 
       if (activeRedirectsByFrom.has(internalPath)) {

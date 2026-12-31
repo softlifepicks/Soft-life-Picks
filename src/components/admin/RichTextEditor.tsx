@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Bold,
+  Camera,
   Code2,
   Image as ImageIcon,
   Italic,
@@ -27,6 +28,7 @@ import { uploadImageFile } from '../../lib/mediaUpload';
 import { sanitizeEditorialHtml } from '../../lib/sanitizeHtml';
 import { isSafeHttpUrl } from '../../lib/seo';
 import type { MediaItem } from '../../types/cms';
+import { UnsplashImagePickerModal } from './UnsplashImagePickerModal';
 
 export interface RichTextEditorHandle {
   insertLink: (url: string, label: string, relMode?: LinkRelMode) => 'selection' | 'cursor' | 'appended';
@@ -105,6 +107,7 @@ export function RichTextEditor({
   const [imageAlt, setImageAlt] = useState('');
   const [imageCaption, setImageCaption] = useState('');
   const [uploadingImage, setUploadingImage] = useState(false);
+  const [unsplashOpen, setUnsplashOpen] = useState(false);
   const [panelError, setPanelError] = useState<string | null>(null);
 
   // Affiliate button popover state
@@ -868,6 +871,24 @@ export function RichTextEditor({
         <button
           type="button"
           onMouseDown={(e) => e.preventDefault()}
+          onClick={() => {
+            saveSelection();
+            setUnsplashOpen(true);
+          }}
+          title="Search & insert Unsplash photos"
+          aria-label="Search Unsplash"
+          className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-medium cursor-pointer transition-colors ${
+            unsplashOpen
+              ? 'bg-white text-[#A56572] shadow-2xs'
+              : 'hover:bg-white text-[#34312F]'
+          }`}
+        >
+          <Camera className="w-4 h-4 text-[#A56572]" />
+          <span className="hidden sm:inline">Unsplash</span>
+        </button>
+        <button
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
           onClick={() => openPanel('table')}
           title="Insert or configure table"
           className={`p-1.5 rounded-lg cursor-pointer ${
@@ -1065,6 +1086,18 @@ export function RichTextEditor({
                   className="hidden"
                 />
               </label>
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  saveSelection();
+                  setUnsplashOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#F4E8E5] border border-[#E5C9C1] hover:border-[#A56572] text-xs font-medium text-[#A56572] cursor-pointer transition-colors"
+              >
+                <Camera className="w-3.5 h-3.5" />
+                <span>Search Unsplash</span>
+              </button>
               <input
                 type="text"
                 value={imageUrl}
@@ -1476,6 +1509,13 @@ export function RichTextEditor({
           className="editorial-prose px-7 py-8 sm:px-10 sm:py-10 min-h-[500px] max-w-none focus:outline-none text-[16px] leading-[1.82] text-[#34312F] [&_img]:max-w-md rounded-b-3xl"
         />
       )}
+
+      <UnsplashImagePickerModal
+        open={unsplashOpen}
+        onClose={() => setUnsplashOpen(false)}
+        onInsert={({ url, alt, caption }) => applyImage(url, alt, caption)}
+        onSavedToLibrary={onMediaUploaded}
+      />
     </div>
   );
 }

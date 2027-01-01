@@ -15,6 +15,7 @@ import {
   BarChart3,
   Download,
   Eye,
+  FlaskConical,
   Image as ImageIcon,
   Layers,
   LayoutGrid,
@@ -55,6 +56,7 @@ import { useAds } from '../../context/AdContext';
 import { ConfirmDialog } from '../../components/admin/ConfirmDialog';
 import { MonetizationBreakdownPanel } from '../../components/admin/MonetizationBreakdownPanel';
 import { AdCreativeRenderer } from '../../components/ads/AdSlot';
+import { AdSlotInspectorPanel } from '../../components/admin/AdSlotInspectorPanel';
 import { AdCampaignEditor } from './AdCampaignEditor';
 import {
   AD_FORMATS,
@@ -63,6 +65,7 @@ import {
   getPlacementMeta,
   type AdCampaign,
   type AdCreative,
+  type AdDailyStat,
   type AdDeviceTargeting,
   type AdFormat,
   type AdPlacementGroup,
@@ -86,6 +89,7 @@ type AdsTab =
   | 'campaigns'
   | 'creatives'
   | 'placements'
+  | 'inspector'
   | 'rotation'
   | 'analytics'
   | 'settings';
@@ -146,6 +150,7 @@ export function AdminAdsView({
   const [creatives, setCreatives] = useState<AdCreative[]>([]);
   const [stats, setStats] = useState<AdStat[]>([]);
   const [placementStats, setPlacementStats] = useState<AdPlacementStat[]>([]);
+  const [dailyStats, setDailyStats] = useState<AdDailyStat[]>([]);
   const [settings, setSettings] = useState<AdSettingsData>(DEFAULT_AD_SETTINGS);
   const [affiliateClicks, setAffiliateClicks] = useState<AffiliateClick[]>([]);
   const [affiliateClicksLoaded, setAffiliateClicksLoaded] = useState(false);
@@ -196,6 +201,7 @@ export function AdminAdsView({
       setCreatives(bundle.creatives);
       setStats(bundle.stats);
       setPlacementStats(bundle.placementStats);
+      setDailyStats(bundle.dailyStats);
       setSettings(bundle.settings);
       setSettingsDraft(bundle.settings);
       const map: Record<string, { priority: number; rotationWeight: number }> = {};
@@ -538,6 +544,7 @@ export function AdminAdsView({
         initialCampaign={editingCampaign}
         creatives={creatives}
         defaultBadgeLabel={settings.defaultBadgeLabel}
+        disabledPlacements={settings.disabledPlacements}
         currentUserId={currentUserId}
         onCancel={() => setEditingCampaign(undefined)}
         onSaved={async () => {
@@ -554,6 +561,7 @@ export function AdminAdsView({
     { id: 'campaigns', label: 'Campaigns', icon: Megaphone },
     { id: 'creatives', label: 'Creative Library', icon: ImageIcon },
     { id: 'placements', label: 'Placements', icon: LayoutGrid },
+    { id: 'inspector', label: 'Slot Inspector', icon: FlaskConical },
     { id: 'rotation', label: 'Priority & Rotation', icon: SlidersHorizontal },
     { id: 'analytics', label: 'Analytics', icon: BarChart3 },
     { id: 'settings', label: 'Global Settings', icon: Settings },
@@ -1118,6 +1126,21 @@ export function AdminAdsView({
             );
           })}
         </div>
+      )}
+
+      {/* 4b. INTERACTIVE AD SLOT VALIDATION INSPECTOR */}
+      {tab === 'inspector' && (
+        <AdSlotInspectorPanel
+          campaigns={campaigns}
+          stats={stats}
+          placementStats={placementStats}
+          dailyStats={dailyStats}
+          settings={settings}
+          onEditCampaign={(c) => {
+            if (!isOwner) return;
+            setEditingCampaign(c);
+          }}
+        />
       )}
 
       {/* 5. PRIORITY, ROTATION & SCHEDULING */}

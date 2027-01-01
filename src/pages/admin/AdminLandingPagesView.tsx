@@ -23,6 +23,7 @@ import {
   Save,
   Search,
   Settings2,
+  Share2,
   Smartphone,
   Split,
   Tablet,
@@ -72,6 +73,7 @@ import {
 import { LandingPageAbTestPanel } from '../../components/admin/LandingPageAbTestPanel';
 import { LandingPageImageInput } from '../../components/admin/LandingPageImageInput';
 import { ConfirmDialog } from '../../components/admin/ConfirmDialog';
+import { UtmLinkBuilderTool } from '../../components/admin/UtmLinkBuilderTool';
 import type { AffiliateLink, MediaItem, Product } from '../../types/cms';
 import type {
   LandingBlockType,
@@ -166,6 +168,7 @@ export function AdminLandingPagesView({
   const [saving, setSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [addBlockOpen, setAddBlockOpen] = useState(false);
+  const [showUtmBuilder, setShowUtmBuilder] = useState(false);
 
   // Inline list card URL slug editor ("edit" = rename existing URL, "new" = clone to a new URL slug)
   const [inlineSlugState, setInlineSlugState] = useState<{
@@ -1590,6 +1593,19 @@ export function AdminLandingPagesView({
                   </div>
                 </div>
 
+                <UtmLinkBuilderTool
+                  compact
+                  pages={pages}
+                  affiliateLinks={affiliateLinks}
+                  lockedLandingPage={{
+                    slug: editing.slug || 'draft',
+                    title: editing.title || 'Campaign Landing Page',
+                    campaignLabel: editing.campaignLabel,
+                    metaDescription: editing.metaDescription,
+                    ogImage: editing.ogImage,
+                  }}
+                />
+
                 <div>
                   <label className="block text-[11px] font-medium text-[#5E5751] mb-1">
                     Landing Page Title
@@ -1958,14 +1974,28 @@ export function AdminLandingPagesView({
             Build dedicated campaign pages with unique, direct-only shareable URLs. These pages stay completely hidden from your public navigation, homepage, search, and sitemap.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={openNew}
-          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#A56572] hover:bg-[#8E535F] text-white text-xs font-medium shadow-sm transition-colors cursor-pointer"
-        >
-          <Plus className="w-4 h-4" />
-          New Landing Page
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowUtmBuilder((prev) => !prev)}
+            className={`inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
+              showUtmBuilder
+                ? 'bg-[#34312F] border-[#34312F] text-white'
+                : 'bg-white border-[#DFD5CA] text-[#34312F] hover:border-[#A56572]'
+            }`}
+          >
+            <Share2 className="w-3.5 h-3.5" />
+            UTM Builder
+          </button>
+          <button
+            type="button"
+            onClick={openNew}
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#A56572] hover:bg-[#8E535F] text-white text-xs font-medium shadow-sm transition-colors cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            New Landing Page
+          </button>
+        </div>
       </div>
 
       {/* Isolation notice + View / Click / Activity KPI summary */}
@@ -2018,6 +2048,15 @@ export function AdminLandingPagesView({
           </div>
         </div>
       </div>
+
+      {/* Visual UTM Link Builder & Social Preview */}
+      {showUtmBuilder && (
+        <UtmLinkBuilderTool
+          pages={pages}
+          affiliateLinks={affiliateLinks}
+          onClose={() => setShowUtmBuilder(false)}
+        />
+      )}
 
       {/* Filter Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3">

@@ -596,8 +596,10 @@ export function ReviewsPage() {
         <AdSlot
           placement="reviews-top"
           subcategoryKey={
-            selectedCategory !== 'all' && selectedSubcategory !== 'all'
-              ? `${selectedCategory}/${selectedSubcategory}`
+            selectedCategory !== 'all'
+              ? selectedSubcategory !== 'all'
+                ? `${selectedCategory}/${selectedSubcategory}`
+                : selectedCategory
               : undefined
           }
           className="mb-8"

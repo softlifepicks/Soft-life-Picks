@@ -36,23 +36,41 @@ const BUNDLED_IMAGE_WEBP_MAP: Record<string, { webp: string; srcSet?: string }> 
   },
 };
 
-function buildUnsplashResponsiveSrcSet(rawSrc: string): string | undefined {
-  if (!rawSrc || !/^https:\/\/images\.unsplash\.com\//i.test(rawSrc)) return undefined;
-  try {
-    const widths = [400, 640, 960, 1280];
-    return widths
-      .map((w) => {
-        const u = new URL(rawSrc);
-        u.searchParams.set('auto', 'format');
-        u.searchParams.set('fit', 'crop');
-        u.searchParams.set('w', String(w));
-        if (!u.searchParams.has('q')) u.searchParams.set('q', '78');
-        return `${u.toString()} ${w}w`;
-      })
-      .join(', ');
-  } catch {
-    return undefined;
+function buildResponsiveSrcSet(rawSrc: string): string | undefined {
+  if (!rawSrc) return undefined;
+  const widths = [400, 640, 960, 1280];
+  if (/^https:\/\/images\.unsplash\.com\//i.test(rawSrc)) {
+    try {
+      return widths
+        .map((w) => {
+          const u = new URL(rawSrc);
+          u.searchParams.set('auto', 'format');
+          u.searchParams.set('fit', 'crop');
+          u.searchParams.set('w', String(w));
+          if (!u.searchParams.has('q')) u.searchParams.set('q', '75');
+          return `${u.toString()} ${w}w`;
+        })
+        .join(', ');
+    } catch {
+      return undefined;
+    }
   }
+  if (/^https:\/\/images\.pexels\.com\/photos\//i.test(rawSrc)) {
+    try {
+      return widths
+        .map((w) => {
+          const u = new URL(rawSrc);
+          u.searchParams.set('auto', 'compress');
+          u.searchParams.set('cs', 'tinysrgb');
+          u.searchParams.set('w', String(w));
+          return `${u.toString()} ${w}w`;
+        })
+        .join(', ');
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
 }
 
 export function EditorialImage({
@@ -90,13 +108,13 @@ export function EditorialImage({
   }
 
   const webpEntry = BUNDLED_IMAGE_WEBP_MAP[src.split(/[?#]/)[0]];
-  const unsplashSrcSet = webpEntry ? undefined : buildUnsplashResponsiveSrcSet(src);
+  const responsiveSrcSet = webpEntry ? undefined : buildResponsiveSrcSet(src);
 
   const imgEl = (
     <img
       src={src}
-      srcSet={unsplashSrcSet}
-      sizes={unsplashSrcSet ? sizes : undefined}
+      srcSet={responsiveSrcSet}
+      sizes={responsiveSrcSet ? sizes : undefined}
       alt={safeAlt}
       width={width}
       height={height}

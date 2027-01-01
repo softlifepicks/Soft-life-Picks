@@ -517,7 +517,7 @@ service cloud.firestore {
 
     function isValidAdStat(data) {
       return data.keys().hasAll(['id', 'campaignId', 'impressions', 'clicks', 'desktopImpressions', 'mobileImpressions', 'tabletImpressions', 'desktopClicks', 'mobileClicks', 'tabletClicks', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'campaignId', 'impressions', 'clicks', 'desktopImpressions', 'mobileImpressions', 'tabletImpressions', 'desktopClicks', 'mobileClicks', 'tabletClicks', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'campaignId', 'impressions', 'clicks', 'desktopImpressions', 'mobileImpressions', 'tabletImpressions', 'desktopClicks', 'mobileClicks', 'tabletClicks', 'rendered', 'updatedAt'])
         && isValidId(data.id)
         && isValidId(data.campaignId)
         && data.impressions is int && data.impressions >= 0
@@ -528,6 +528,7 @@ service cloud.firestore {
         && data.desktopClicks is int && data.desktopClicks >= 0
         && data.mobileClicks is int && data.mobileClicks >= 0
         && data.tabletClicks is int && data.tabletClicks >= 0
+        && (!('rendered' in data) || (data.rendered is int && data.rendered >= 0))
         && (data.desktopImpressions + data.mobileImpressions + data.tabletImpressions) == data.impressions
         && (data.desktopClicks + data.mobileClicks + data.tabletClicks) == data.clicks
         && data.updatedAt is timestamp;
@@ -535,10 +536,23 @@ service cloud.firestore {
 
     function isValidAdPlacementStat(data) {
       return data.keys().hasAll(['id', 'campaignId', 'placement', 'impressions', 'clicks', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'campaignId', 'placement', 'impressions', 'clicks', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'campaignId', 'placement', 'impressions', 'clicks', 'rendered', 'updatedAt'])
         && data.id is string && data.id.size() >= 3 && data.id.size() <= 160 && data.id.matches('^[a-zA-Z0-9_-]+$')
         && isValidId(data.campaignId)
         && isValidAdPlacementId(data.placement)
+        && data.impressions is int && data.impressions >= 0
+        && data.clicks is int && data.clicks >= 0
+        && (!('rendered' in data) || (data.rendered is int && data.rendered >= 0))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdDailyStat(data) {
+      return data.keys().hasAll(['id', 'campaignId', 'date', 'rendered', 'impressions', 'clicks', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'campaignId', 'date', 'rendered', 'impressions', 'clicks', 'updatedAt'])
+        && data.id is string && data.id.size() >= 12 && data.id.size() <= 160 && data.id.matches('^[a-zA-Z0-9_-]+$')
+        && isValidId(data.campaignId)
+        && isValidDateKey(data.date)
+        && data.rendered is int && data.rendered >= 0
         && data.impressions is int && data.impressions >= 0
         && data.clicks is int && data.clicks >= 0
         && data.updatedAt is timestamp;
@@ -1556,8 +1570,9 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/adCampaigns/$(campaignId)).data.status == 'active'
         && get(/databases/$(database)/documents/adCampaigns/$(campaignId)).data.ownerApproved == true
         && (
-          (incoming().impressions == 1 && incoming().clicks == 0)
-          || (incoming().impressions == 0 && incoming().clicks == 1)
+          (incoming().impressions == 1 && incoming().clicks == 0 && (!('rendered' in incoming()) || incoming().rendered == 0))
+          || (incoming().impressions == 0 && incoming().clicks == 1 && (!('rendered' in incoming()) || incoming().rendered == 0))
+          || (incoming().impressions == 0 && incoming().clicks == 0 && ('rendered' in incoming()) && incoming().rendered == 1)
         );
       allow update: if isValidId(campaignId)
         && isValidAdStat(incoming())
@@ -1566,12 +1581,13 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'impressions', 'clicks', 'desktopImpressions', 'mobileImpressions', 'tabletImpressions',
-          'desktopClicks', 'mobileClicks', 'tabletClicks', 'updatedAt'
+          'desktopClicks', 'mobileClicks', 'tabletClicks', 'rendered', 'updatedAt'
         ])
         && (
           (
             incoming().impressions == existing().impressions + 1
             && incoming().clicks == existing().clicks
+            && (!('rendered' in incoming()) ? !('rendered' in existing()) : incoming().rendered == (('rendered' in existing()) ? existing().rendered : 0))
             && incoming().desktopImpressions >= existing().desktopImpressions && incoming().desktopImpressions <= existing().desktopImpressions + 1
             && incoming().mobileImpressions >= existing().mobileImpressions && incoming().mobileImpressions <= existing().mobileImpressions + 1
             && incoming().tabletImpressions >= existing().tabletImpressions && incoming().tabletImpressions <= existing().tabletImpressions + 1
@@ -1582,12 +1598,25 @@ service cloud.firestore {
           || (
             incoming().clicks == existing().clicks + 1
             && incoming().impressions == existing().impressions
+            && (!('rendered' in incoming()) ? !('rendered' in existing()) : incoming().rendered == (('rendered' in existing()) ? existing().rendered : 0))
             && incoming().desktopClicks >= existing().desktopClicks && incoming().desktopClicks <= existing().desktopClicks + 1
             && incoming().mobileClicks >= existing().mobileClicks && incoming().mobileClicks <= existing().mobileClicks + 1
             && incoming().tabletClicks >= existing().tabletClicks && incoming().tabletClicks <= existing().tabletClicks + 1
             && incoming().desktopImpressions == existing().desktopImpressions
             && incoming().mobileImpressions == existing().mobileImpressions
             && incoming().tabletImpressions == existing().tabletImpressions
+          )
+          || (
+            ('rendered' in incoming())
+            && incoming().rendered == (('rendered' in existing()) ? existing().rendered + 1 : 1)
+            && incoming().impressions == existing().impressions
+            && incoming().clicks == existing().clicks
+            && incoming().desktopImpressions == existing().desktopImpressions
+            && incoming().mobileImpressions == existing().mobileImpressions
+            && incoming().tabletImpressions == existing().tabletImpressions
+            && incoming().desktopClicks == existing().desktopClicks
+            && incoming().mobileClicks == existing().mobileClicks
+            && incoming().tabletClicks == existing().tabletClicks
           )
         );
       allow delete: if isValidId(campaignId) && isSuperAdmin();
@@ -1605,8 +1634,9 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/adCampaigns/$(incoming().campaignId)).data.status == 'active'
         && get(/databases/$(database)/documents/adCampaigns/$(incoming().campaignId)).data.ownerApproved == true
         && (
-          (incoming().impressions == 1 && incoming().clicks == 0)
-          || (incoming().impressions == 0 && incoming().clicks == 1)
+          (incoming().impressions == 1 && incoming().clicks == 0 && (!('rendered' in incoming()) || incoming().rendered == 0))
+          || (incoming().impressions == 0 && incoming().clicks == 1 && (!('rendered' in incoming()) || incoming().rendered == 0))
+          || (incoming().impressions == 0 && incoming().clicks == 0 && ('rendered' in incoming()) && incoming().rendered == 1)
         );
       allow update: if statId is string && statId.size() >= 3 && statId.size() <= 160 && statId.matches('^[a-zA-Z0-9_-]+$')
         && isValidAdPlacementStat(incoming())
@@ -1614,12 +1644,57 @@ service cloud.firestore {
         && incoming().campaignId == existing().campaignId
         && incoming().placement == existing().placement
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['impressions', 'clicks', 'updatedAt'])
+        && incoming().diff(existing()).affectedKeys().hasOnly(['impressions', 'clicks', 'rendered', 'updatedAt'])
         && (
-          (incoming().impressions == existing().impressions + 1 && incoming().clicks == existing().clicks)
-          || (incoming().clicks == existing().clicks + 1 && incoming().impressions == existing().impressions)
+          (
+            incoming().impressions == existing().impressions + 1
+            && incoming().clicks == existing().clicks
+            && (!('rendered' in incoming()) ? !('rendered' in existing()) : incoming().rendered == (('rendered' in existing()) ? existing().rendered : 0))
+          )
+          || (
+            incoming().clicks == existing().clicks + 1
+            && incoming().impressions == existing().impressions
+            && (!('rendered' in incoming()) ? !('rendered' in existing()) : incoming().rendered == (('rendered' in existing()) ? existing().rendered : 0))
+          )
+          || (
+            ('rendered' in incoming())
+            && incoming().rendered == (('rendered' in existing()) ? existing().rendered + 1 : 1)
+            && incoming().impressions == existing().impressions
+            && incoming().clicks == existing().clicks
+          )
         );
       allow delete: if statId is string && statId.size() >= 3 && statId.size() <= 160 && statId.matches('^[a-zA-Z0-9_-]+$') && isSuperAdmin();
+    }
+
+    match /adDailyStats/{statId} {
+      allow get: if statId is string && statId.size() >= 12 && statId.size() <= 160 && statId.matches('^[a-zA-Z0-9_-]+$') && (isSuperAdmin() || isEditor());
+      allow list: if isSuperAdmin() || isEditor();
+      allow create: if statId is string && statId.size() >= 12 && statId.size() <= 160 && statId.matches('^[a-zA-Z0-9_-]+$')
+        && isValidAdDailyStat(incoming())
+        && incoming().id == statId
+        && statId == (incoming().campaignId + '__' + incoming().date)
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/adCampaigns/$(incoming().campaignId))
+        && get(/databases/$(database)/documents/adCampaigns/$(incoming().campaignId)).data.status == 'active'
+        && get(/databases/$(database)/documents/adCampaigns/$(incoming().campaignId)).data.ownerApproved == true
+        && (
+          (incoming().rendered == 1 && incoming().impressions == 0 && incoming().clicks == 0)
+          || (incoming().rendered == 0 && incoming().impressions == 1 && incoming().clicks == 0)
+          || (incoming().rendered == 0 && incoming().impressions == 0 && incoming().clicks == 1)
+        );
+      allow update: if statId is string && statId.size() >= 12 && statId.size() <= 160 && statId.matches('^[a-zA-Z0-9_-]+$')
+        && isValidAdDailyStat(incoming())
+        && incoming().id == existing().id
+        && incoming().campaignId == existing().campaignId
+        && incoming().date == existing().date
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['rendered', 'impressions', 'clicks', 'updatedAt'])
+        && (
+          (incoming().rendered == existing().rendered + 1 && incoming().impressions == existing().impressions && incoming().clicks == existing().clicks)
+          || (incoming().impressions == existing().impressions + 1 && incoming().rendered == existing().rendered && incoming().clicks == existing().clicks)
+          || (incoming().clicks == existing().clicks + 1 && incoming().rendered == existing().rendered && incoming().impressions == existing().impressions)
+        );
+      allow delete: if statId is string && statId.size() >= 12 && statId.size() <= 160 && statId.matches('^[a-zA-Z0-9_-]+$') && isSuperAdmin();
     }
 
     match /seoAuditSnapshots/{snapshotId} {

@@ -2509,7 +2509,7 @@ export function AdminArticlesView({
           </div>
 
           {splitPreview && (
-            <div className="xl:col-span-6 xl:sticky xl:top-20 min-w-0">
+            <div className="xl:col-span-6 xl:sticky xl:top-[calc(var(--admin-sticky-top,64px)+16px)] min-w-0">
               <LiveReviewPreviewPanel
                 article={editing}
                 categoryLabel={

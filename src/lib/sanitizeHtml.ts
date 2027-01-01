@@ -125,6 +125,8 @@ export function sanitizeEditorialHtml(dirtyHtml: string): string {
             const safe = val.startsWith('/') || /^https?:\/\//i.test(val);
             if (!safe) child.removeAttribute('src');
             child.setAttribute('referrerpolicy', 'no-referrer');
+            if (!child.getAttribute('loading')) child.setAttribute('loading', 'lazy');
+            if (!child.getAttribute('decoding')) child.setAttribute('decoding', 'async');
           } else if (name === 'alt') {
             child.setAttribute('alt', stripEmDashes(attr.value));
           }
@@ -135,9 +137,15 @@ export function sanitizeEditorialHtml(dirtyHtml: string): string {
           continue;
         }
 
-        if (!['href', 'target', 'rel', 'src', 'alt', 'referrerpolicy'].includes(name)) {
+        if (!['href', 'target', 'rel', 'src', 'alt', 'referrerpolicy', 'loading', 'decoding'].includes(name)) {
           child.removeAttribute(attr.name);
         }
+      }
+
+      if (child.tagName === 'IMG') {
+        if (!child.getAttribute('loading')) child.setAttribute('loading', 'lazy');
+        if (!child.getAttribute('decoding')) child.setAttribute('decoding', 'async');
+        if (!child.getAttribute('referrerpolicy')) child.setAttribute('referrerpolicy', 'no-referrer');
       }
 
       // Normalize anchor target & rel cleanly without overwriting author's dofollow/nofollow choice

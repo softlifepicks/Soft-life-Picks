@@ -124,6 +124,9 @@ export function RichTextEditor({
     if (sourceMode) return;
     const el = editorRef.current;
     if (!el) return;
+    if (lastEmittedRef.current !== null && (value === lastEmittedRef.current || document.activeElement === el)) {
+      return;
+    }
     const incoming = sanitizeEditorialHtml(value || '<p></p>');
     if (lastEmittedRef.current === null || incoming !== lastEmittedRef.current) {
       el.innerHTML = incoming || '<p><br></p>';
@@ -719,7 +722,7 @@ export function RichTextEditor({
   return (
     <div className="border border-[#E5DBD1] rounded-3xl bg-white shadow-2xs">
       {/* Sticky Toolbar & Inline Popovers */}
-      <div className="sticky top-16 z-20 rounded-t-3xl bg-[#FAF6F2]/95 backdrop-blur-xs border-b border-[#EFE8E1] shadow-2xs">
+      <div className="sticky top-[var(--admin-sticky-top,64px)] z-20 rounded-t-3xl bg-[#FAF6F2] border-b border-[#EFE8E1] shadow-2xs [overflow-anchor:none]">
         <div className="px-4 py-2.5 flex flex-wrap items-center gap-1.5">
         <button
           type="button"

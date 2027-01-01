@@ -6,6 +6,7 @@ import {
   getDocs,
   increment,
   limit,
+  orderBy,
   query,
   serverTimestamp,
   setDoc,
@@ -20,6 +21,7 @@ import {
   type AdCampaign,
   type AdCampaignStatus,
   type AdCreative,
+  type AdDailyStat,
   type AdDeviceTargeting,
   type AdFormat,
   type AdPlacementId,
@@ -163,11 +165,17 @@ export function normalizeSubcategoryKey(raw?: string): string {
   return (raw || '').trim().toLowerCase();
 }
 
-const NON_SUBCATEGORY_PLACEMENTS = new Set<AdPlacementId>([
+export const NON_SUBCATEGORY_PLACEMENTS = new Set<AdPlacementId>([
   'home-top',
   'home-mid',
   'author-page-banner',
   'global-footer',
+]);
+
+export const HUB_PLACEMENTS = new Set<AdPlacementId>([
+  'blog-home-top',
+  'blog-home-mid',
+  'reviews-top',
 ]);
 
 export function matchesSubcategoryTargeting(
@@ -179,7 +187,15 @@ export function matchesSubcategoryTargeting(
   if (!Array.isArray(targets) || targets.length === 0) return true;
   if (placement && NON_SUBCATEGORY_PLACEMENTS.has(placement)) return true;
   const current = normalizeSubcategoryKey(subcategoryKey);
-  if (!current) return false;
+  if (!current) {
+    return Boolean(placement && HUB_PLACEMENTS.has(placement));
+  }
+  if (!current.includes('/')) {
+    return targets.some((t) => {
+      const norm = normalizeSubcategoryKey(t);
+      return norm === current || norm.startsWith(`${current}/`);
+    });
+  }
   return targets.some((t) => normalizeSubcategoryKey(t) === current);
 }
 
@@ -373,8 +389,17 @@ export async function fetchPublicAdsBundle(): Promise<{
 // Public Tracking (Zero public reads required; strict +1 atomic writes)
 // =========================================================================
 const IMPRESSION_CACHE_KEY = 'slp_ad_impressions_v1';
+const RENDER_CACHE_KEY = 'slp_ad_rendered_v1';
 
-function canRecordImpression(
+export function getAdUtcDateKey(date: Date = new Date()): string {
+  const y = date.getUTCFullYear();
+  const m = String(date.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(date.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function canRecordWithCache(
+  storageKey: string,
   campaignId: string,
   placement: AdPlacementId,
   cooldownMinutes: number
@@ -382,7 +407,7 @@ function canRecordImpression(
   if (typeof window === 'undefined') return false;
   if (cooldownMinutes <= 0) return true;
   try {
-    const raw = window.sessionStorage.getItem(IMPRESSION_CACHE_KEY);
+    const raw = window.sessionStorage.getItem(storageKey);
     const map = raw ? (JSON.parse(raw) as Record<string, number>) : {};
     const key = `${campaignId}:${placement}`;
     const lastTs = map[key] || 0;
@@ -393,13 +418,17 @@ function canRecordImpression(
   }
 }
 
-function markImpressionRecorded(campaignId: string, placement: AdPlacementId): void {
+function markRecordedWithCache(
+  storageKey: string,
+  campaignId: string,
+  placement: AdPlacementId
+): void {
   if (typeof window === 'undefined') return;
   try {
-    const raw = window.sessionStorage.getItem(IMPRESSION_CACHE_KEY);
+    const raw = window.sessionStorage.getItem(storageKey);
     const map = raw ? (JSON.parse(raw) as Record<string, number>) : {};
     map[`${campaignId}:${placement}`] = Date.now();
-    window.sessionStorage.setItem(IMPRESSION_CACHE_KEY, JSON.stringify(map));
+    window.sessionStorage.setItem(storageKey, JSON.stringify(map));
   } catch {
     // Ignore storage quota errors
   }
@@ -407,42 +436,43 @@ function markImpressionRecorded(campaignId: string, placement: AdPlacementId): v
 
 async function incrementCampaignStat(
   campaignId: string,
-  eventType: 'impression' | 'click',
+  eventType: 'rendered' | 'impression' | 'click',
   device: Exclude<AdDeviceTargeting, 'all'>
 ): Promise<boolean> {
   const ref = doc(db, 'adStats', campaignId);
-  const field =
-    eventType === 'impression'
-      ? device === 'mobile'
-        ? 'mobileImpressions'
-        : device === 'tablet'
-        ? 'tabletImpressions'
-        : 'desktopImpressions'
-      : device === 'mobile'
-      ? 'mobileClicks'
-      : device === 'tablet'
-      ? 'tabletClicks'
-      : 'desktopClicks';
-  const totalField = eventType === 'impression' ? 'impressions' : 'clicks';
-
-  const updatePayload = {
-    [totalField]: increment(1),
-    [field]: increment(1),
-    updatedAt: serverTimestamp(),
-  };
+  const updatePayload: Record<string, unknown> =
+    eventType === 'rendered'
+      ? {
+          rendered: increment(1),
+          updatedAt: serverTimestamp(),
+        }
+      : {
+          [eventType === 'impression' ? 'impressions' : 'clicks']: increment(1),
+          [eventType === 'impression'
+            ? device === 'mobile'
+              ? 'mobileImpressions'
+              : device === 'tablet'
+              ? 'tabletImpressions'
+              : 'desktopImpressions'
+            : device === 'mobile'
+            ? 'mobileClicks'
+            : device === 'tablet'
+            ? 'tabletClicks'
+            : 'desktopClicks']: increment(1),
+          updatedAt: serverTimestamp(),
+        };
 
   try {
     await updateDoc(ref, updatePayload);
     return true;
   } catch (err) {
     const code = (err as { code?: string })?.code;
-    // When a doc does not exist on a non-public-read collection, Firestore returns
-    // permission-denied (because resource == null) or not-found (for admins).
     if (code === 'not-found' || code === 'permission-denied') {
       try {
         await setDoc(ref, {
           id: campaignId,
           campaignId,
+          rendered: eventType === 'rendered' ? 1 : 0,
           impressions: eventType === 'impression' ? 1 : 0,
           clicks: eventType === 'click' ? 1 : 0,
           desktopImpressions: eventType === 'impression' && device === 'desktop' ? 1 : 0,
@@ -472,11 +502,12 @@ async function incrementCampaignStat(
 async function incrementPlacementStat(
   campaignId: string,
   placement: AdPlacementId,
-  eventType: 'impression' | 'click'
+  eventType: 'rendered' | 'impression' | 'click'
 ): Promise<boolean> {
   const statId = `${campaignId}__${placement}`.slice(0, 160);
   const ref = doc(db, 'adPlacementStats', statId);
-  const totalField = eventType === 'impression' ? 'impressions' : 'clicks';
+  const totalField =
+    eventType === 'rendered' ? 'rendered' : eventType === 'impression' ? 'impressions' : 'clicks';
 
   const updatePayload = {
     [totalField]: increment(1),
@@ -494,6 +525,7 @@ async function incrementPlacementStat(
           id: statId,
           campaignId,
           placement,
+          rendered: eventType === 'rendered' ? 1 : 0,
           impressions: eventType === 'impression' ? 1 : 0,
           clicks: eventType === 'click' ? 1 : 0,
           updatedAt: serverTimestamp(),
@@ -514,6 +546,72 @@ async function incrementPlacementStat(
   }
 }
 
+async function incrementDailyStat(
+  campaignId: string,
+  eventType: 'rendered' | 'impression' | 'click'
+): Promise<boolean> {
+  const dateKey = getAdUtcDateKey();
+  const statId = `${campaignId}__${dateKey}`.slice(0, 160);
+  const ref = doc(db, 'adDailyStats', statId);
+  const totalField =
+    eventType === 'rendered' ? 'rendered' : eventType === 'impression' ? 'impressions' : 'clicks';
+
+  const updatePayload = {
+    [totalField]: increment(1),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await updateDoc(ref, updatePayload);
+    return true;
+  } catch (err) {
+    const code = (err as { code?: string })?.code;
+    if (code === 'not-found' || code === 'permission-denied') {
+      try {
+        await setDoc(ref, {
+          id: statId,
+          campaignId,
+          date: dateKey,
+          rendered: eventType === 'rendered' ? 1 : 0,
+          impressions: eventType === 'impression' ? 1 : 0,
+          clicks: eventType === 'click' ? 1 : 0,
+          updatedAt: serverTimestamp(),
+        });
+        return true;
+      } catch (createErr) {
+        try {
+          await updateDoc(ref, updatePayload);
+          return true;
+        } catch (retryErr) {
+          console.warn('[DirectAds] Unable to record daily ad stat:', createErr, retryErr);
+          return false;
+        }
+      }
+    }
+    console.warn('[DirectAds] Unable to update daily ad stat:', err);
+    return false;
+  }
+}
+
+export function trackAdRender(
+  campaignId: string,
+  placement: AdPlacementId,
+  device: Exclude<AdDeviceTargeting, 'all'>,
+  cooldownMinutes: number
+): void {
+  if (!campaignId || !VALID_PLACEMENTS.has(placement)) return;
+  if (!canRecordWithCache(RENDER_CACHE_KEY, campaignId, placement, cooldownMinutes)) return;
+  void Promise.all([
+    incrementCampaignStat(campaignId, 'rendered', device),
+    incrementPlacementStat(campaignId, placement, 'rendered'),
+    incrementDailyStat(campaignId, 'rendered'),
+  ]).then(([campOk, placeOk, dailyOk]) => {
+    if (campOk || placeOk || dailyOk) {
+      markRecordedWithCache(RENDER_CACHE_KEY, campaignId, placement);
+    }
+  });
+}
+
 export function trackAdImpression(
   campaignId: string,
   placement: AdPlacementId,
@@ -521,13 +619,14 @@ export function trackAdImpression(
   cooldownMinutes: number
 ): void {
   if (!campaignId || !VALID_PLACEMENTS.has(placement)) return;
-  if (!canRecordImpression(campaignId, placement, cooldownMinutes)) return;
+  if (!canRecordWithCache(IMPRESSION_CACHE_KEY, campaignId, placement, cooldownMinutes)) return;
   void Promise.all([
     incrementCampaignStat(campaignId, 'impression', device),
     incrementPlacementStat(campaignId, placement, 'impression'),
-  ]).then(([campOk, placeOk]) => {
-    if (campOk || placeOk) {
-      markImpressionRecorded(campaignId, placement);
+    incrementDailyStat(campaignId, 'impression'),
+  ]).then(([campOk, placeOk, dailyOk]) => {
+    if (campOk || placeOk || dailyOk) {
+      markRecordedWithCache(IMPRESSION_CACHE_KEY, campaignId, placement);
     }
   });
 }
@@ -541,6 +640,7 @@ export function trackAdClick(
   void Promise.allSettled([
     incrementCampaignStat(campaignId, 'click', device),
     incrementPlacementStat(campaignId, placement, 'click'),
+    incrementDailyStat(campaignId, 'click'),
   ]);
 }
 
@@ -552,14 +652,19 @@ export async function fetchAllAdAdminData(): Promise<{
   creatives: AdCreative[];
   stats: AdStat[];
   placementStats: AdPlacementStat[];
+  dailyStats: AdDailyStat[];
   settings: AdSettingsData;
 }> {
   try {
-    const [campSnap, creativeSnap, statSnap, pStatSnap, settingsSnap] = await Promise.all([
+    const [campSnap, creativeSnap, statSnap, pStatSnap, dStatSnap, settingsSnap] = await Promise.all([
       getDocs(query(collection(db, 'adCampaigns'), limit(200))),
       getDocs(query(collection(db, 'adCreatives'), limit(200))),
       getDocs(query(collection(db, 'adStats'), limit(200))),
       getDocs(query(collection(db, 'adPlacementStats'), limit(500))),
+      getDocs(query(collection(db, 'adDailyStats'), orderBy('date', 'desc'), limit(400))).catch((err) => {
+        console.warn('[DirectAds] Unable to load daily ad stats:', err);
+        return null;
+      }),
       getDoc(doc(db, 'siteSettings', 'ads')),
     ]);
 
@@ -569,11 +674,12 @@ export async function fetchAllAdAdminData(): Promise<{
     const creatives = creativeSnap.docs.map((d) => d.data() as AdCreative);
     const stats = statSnap.docs.map((d) => d.data() as AdStat);
     const placementStats = pStatSnap.docs.map((d) => d.data() as AdPlacementStat);
+    const dailyStats = dStatSnap ? dStatSnap.docs.map((d) => d.data() as AdDailyStat) : [];
     const settings = settingsSnap.exists()
       ? normalizeAdSettings(settingsSnap.data().data as Partial<AdSettingsData>)
       : DEFAULT_AD_SETTINGS;
 
-    return { campaigns, creatives, stats, placementStats, settings };
+    return { campaigns, creatives, stats, placementStats, dailyStats, settings };
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'adCampaigns');
   }
@@ -617,13 +723,23 @@ export async function saveAdCampaign(
   };
 
   if (campaign.targetSubcategories !== undefined) {
-    payload.targetSubcategories = Array.from(
-      new Set(
-        campaign.targetSubcategories
-          .map((s) => normalizeSubcategoryKey(s))
-          .filter((s) => /^[a-z0-9-]+(\/[a-z0-9-]+)?$/.test(s) && s.length <= 160)
-      )
-    ).slice(0, 50);
+    const normalizedKeys: string[] = [];
+    const invalidKeys: string[] = [];
+    for (const rawKey of campaign.targetSubcategories) {
+      const normalized = normalizeSubcategoryKey(rawKey);
+      if (!normalized) continue;
+      if (/^[a-z0-9-]+(\/[a-z0-9-]+)?$/.test(normalized) && normalized.length <= 160) {
+        normalizedKeys.push(normalized);
+      } else {
+        invalidKeys.push(rawKey);
+      }
+    }
+    if (invalidKeys.length > 0) {
+      throw new Error(
+        `Invalid subcategory targeting key(s): ${invalidKeys.slice(0, 3).join(', ')}. Use lowercase letters, numbers, and hyphens only.`
+      );
+    }
+    payload.targetSubcategories = Array.from(new Set(normalizedKeys)).slice(0, 50);
   }
   if (campaign.ctaText !== undefined) payload.ctaText = campaign.ctaText.trim().slice(0, 60);
   if (campaign.headline !== undefined) payload.headline = campaign.headline.trim().slice(0, 160);

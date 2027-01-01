@@ -32,8 +32,8 @@ export function CategoryPage({ mainSlug: propMainSlug }: { mainSlug?: string }) 
   const mainSlug = propMainSlug || paramMainSlug || 'beauty';
   const { categories, products, articles, globalSettings } = useSiteData();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [visibleCount, setVisibleCount] = useState(CATEGORY_PAGE_SIZE);
-  const [feedType, setFeedType] = useState<'all' | 'reviews' | 'journal'>('all');
+  const [visibleReviewsCount, setVisibleReviewsCount] = useState(CATEGORY_PAGE_SIZE);
+  const [visibleBlogsCount, setVisibleBlogsCount] = useState(CATEGORY_PAGE_SIZE);
   const [qaOpen, setQaOpen] = useState(false);
   const [categoryComments, setCategoryComments] = useState<ArticleComment[]>([]);
   const [loadingQaComments, setLoadingQaComments] = useState(false);
@@ -46,7 +46,8 @@ export function CategoryPage({ mainSlug: propMainSlug }: { mainSlug?: string }) 
     if (nextBrand && nextBrand !== 'all') next.set('brand', nextBrand);
     else next.delete('brand');
     setSearchParams(next, { replace: true });
-    setVisibleCount(CATEGORY_PAGE_SIZE);
+    setVisibleReviewsCount(CATEGORY_PAGE_SIZE);
+    setVisibleBlogsCount(CATEGORY_PAGE_SIZE);
   };
 
   const handleResetProductFilters = () => {
@@ -54,13 +55,14 @@ export function CategoryPage({ mainSlug: propMainSlug }: { mainSlug?: string }) 
   };
 
   useEffect(() => {
-    setVisibleCount(CATEGORY_PAGE_SIZE);
-    setFeedType('all');
+    setVisibleReviewsCount(CATEGORY_PAGE_SIZE);
+    setVisibleBlogsCount(CATEGORY_PAGE_SIZE);
     setQaOpen(false);
   }, [mainSlug, subslug]);
 
   useEffect(() => {
-    setVisibleCount(CATEGORY_PAGE_SIZE);
+    setVisibleReviewsCount(CATEGORY_PAGE_SIZE);
+    setVisibleBlogsCount(CATEGORY_PAGE_SIZE);
   }, [selectedBrand]);
 
   const mainCategory = categories.find((c) => c.slug === mainSlug && !c.parentSlug);
@@ -197,24 +199,19 @@ export function CategoryPage({ mainSlug: propMainSlug }: { mainSlug?: string }) 
     selectedBrand,
   ]);
 
-  const filteredReviewCount = useMemo(
-    () => productMatchedArticles.filter((a) => isProductReviewArticle(a)).length,
+  const reviewArticles = useMemo(
+    () => productMatchedArticles.filter((a) => isProductReviewArticle(a)),
     [productMatchedArticles]
   );
-  const filteredJournalCount = productMatchedArticles.length - filteredReviewCount;
+  const blogArticles = useMemo(
+    () => productMatchedArticles.filter((a) => !isProductReviewArticle(a)),
+    [productMatchedArticles]
+  );
 
-  const filteredArticles = useMemo(() => {
-    if (feedType === 'reviews') {
-      return productMatchedArticles.filter((a) => isProductReviewArticle(a));
-    }
-    if (feedType === 'journal') {
-      return productMatchedArticles.filter((a) => !isProductReviewArticle(a));
-    }
-    return productMatchedArticles;
-  }, [productMatchedArticles, feedType]);
-
-  const visibleArticles = filteredArticles.slice(0, visibleCount);
-  const hasMoreArticles = visibleCount < filteredArticles.length;
+  const visibleReviewArticles = reviewArticles.slice(0, visibleReviewsCount);
+  const hasMoreReviews = visibleReviewsCount < reviewArticles.length;
+  const visibleBlogArticles = blogArticles.slice(0, visibleBlogsCount);
+  const hasMoreBlogs = visibleBlogsCount < blogArticles.length;
   const isEmptyThinPage = categoryArticles.length === 0 && categoryProducts.length === 0;
 
   useEffect(() => {
@@ -440,132 +437,157 @@ export function CategoryPage({ mainSlug: propMainSlug }: { mainSlug?: string }) 
       {(mainSlug === 'beauty' || mainSlug === 'fashion' || mainSlug === 'home-decor') && (
         <AdSlot
           placement={`${mainSlug}-top` as AdPlacementId}
-          subcategoryKey={subslug ? `${mainSlug}/${subslug}` : undefined}
+          subcategoryKey={subslug ? `${mainSlug}/${subslug}` : mainSlug}
           containerClassName="max-w-6xl mx-auto px-5 sm:px-8 pt-10"
         />
       )}
 
-      {/* Reviews & Journal Grid */}
-      <section id="category-reviews" className="max-w-6xl mx-auto px-5 sm:px-8 py-14">
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
-          <div>
-            <h2 className="font-serif text-3xl font-semibold text-[#34312F] capitalize">
-              {feedType === 'reviews'
-                ? `${pageTitle} Reviews`
-                : feedType === 'journal'
-                ? `${pageTitle} Journal`
-                : `${pageTitle} Stories & Reviews`}
-            </h2>
-            <span className="text-xs text-[#7B736C] tabular-nums">
-              {filteredArticles.length} {filteredArticles.length === 1 ? 'entry' : 'entries'}
-            </span>
+      {/* Product Reviews Section */}
+      <section id="category-reviews" className="max-w-6xl mx-auto px-5 sm:px-8 py-14 space-y-14">
+        <div>
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
+            <div>
+              <p className="text-[11px] uppercase tracking-[0.18em] text-[#A56572] font-medium mb-1">
+                Product Reviews
+              </p>
+              <h2 className="font-serif text-3xl font-semibold text-[#34312F] capitalize">
+                {pageTitle} Reviews
+              </h2>
+              <span className="text-xs text-[#7B736C] tabular-nums">
+                {reviewArticles.length} {reviewArticles.length === 1 ? 'review' : 'reviews'}
+              </span>
+            </div>
+
+            {blogArticles.length > 0 && (
+              <a
+                href="#category-blog-posts"
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-[#A56572] hover:text-[#34312F] transition-colors self-start sm:self-auto whitespace-nowrap"
+              >
+                <span>
+                  Jump to Blog Posts ({blogArticles.length})
+                </span>
+                <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
+              </a>
+            )}
           </div>
 
-          {hasMixedTypes && (
-            <div
-              role="group"
-              aria-label="Filter category feed by type"
-              className="inline-flex items-center gap-1 p-1 rounded-full bg-[#F4ECE7] border border-[#E8DDD4] self-start sm:self-auto"
-            >
-              {[
-                { key: 'all' as const, label: `All (${productMatchedArticles.length})` },
-                { key: 'reviews' as const, label: `Reviews (${filteredReviewCount})` },
-                { key: 'journal' as const, label: `Journal (${filteredJournalCount})` },
-              ].map((tab) => (
-                <button
-                  key={tab.key}
-                  type="button"
-                  onClick={() => {
-                    setFeedType(tab.key);
-                    setVisibleCount(CATEGORY_PAGE_SIZE);
-                  }}
-                  aria-pressed={feedType === tab.key}
-                  className={`px-3.5 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                    feedType === tab.key
-                      ? 'bg-[#FFFDFA] text-[#34312F] matte-shadow-xs'
-                      : 'text-[#5E5751] hover:text-[#34312F]'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
+          {productFiltersActive && (
+            <div className="mb-8 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <ActiveProductFilterChips
+                  selectedBrand={selectedBrand}
+                  onClearBrand={() => updateBrandFilter('all')}
+                />
+              </div>
+              <button
+                type="button"
+                onClick={handleResetProductFilters}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-[#A56572] hover:text-[#7D4652] cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Clear filters</span>
+              </button>
+            </div>
+          )}
+
+          {visibleReviewArticles.length > 0 ? (
+            <>
+              <ScrollReveal stagger className="grid grid-cols-1 md:grid-cols-3 gap-7">
+                {visibleReviewArticles.map((art) => (
+                  <ArticleCard key={art.id} article={art} />
+                ))}
+              </ScrollReveal>
+              {hasMoreReviews && (
+                <div className="mt-10 text-center">
+                  <button
+                    type="button"
+                    onClick={() => setVisibleReviewsCount((c) => c + CATEGORY_PAGE_SIZE)}
+                    className="px-7 py-2.5 bg-[#FFFDFA] border border-[#DFD5CA] hover:border-[#A56572] hover:text-[#A56572] text-sm font-medium text-[#34312F] rounded-full transition-colors cursor-pointer"
+                  >
+                    Load More Reviews ({reviewArticles.length - visibleReviewsCount} remaining)
+                  </button>
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="bg-[#F4ECE7] border border-[#E8DDD4] rounded-3xl p-10 text-center">
+              {productFiltersActive ? (
+                <>
+                  <p className="font-serif text-2xl text-[#34312F] mb-2">
+                    No matching reviews found
+                  </p>
+                  <p className="text-sm text-[#5E5751] mb-5">
+                    Try clearing the brand filter to explore more {pageTitle.toLowerCase()} reviews.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleResetProductFilters}
+                    className="inline-block px-6 py-2.5 bg-[#A56572] hover:bg-[#925562] text-white text-sm font-medium rounded-full transition-colors cursor-pointer"
+                  >
+                    Reset Filters
+                  </button>
+                </>
+              ) : (
+                <>
+                  <p className="font-serif text-2xl text-[#34312F] mb-2">New reviews coming soon</p>
+                  <p className="text-sm text-[#5E5751] mb-5">
+                    Our editors are currently testing picks in {pageTitle}. Explore all published reviews below.
+                  </p>
+                  <Link
+                    to="/reviews"
+                    className="inline-block px-6 py-2.5 bg-[#A56572] hover:bg-[#925562] text-white text-sm font-medium rounded-full transition-colors"
+                  >
+                    Browse All Reviews
+                  </Link>
+                </>
+              )}
             </div>
           )}
         </div>
 
-        {productFiltersActive && (
-          <div className="mb-8 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <ActiveProductFilterChips
-                selectedBrand={selectedBrand}
-                onClearBrand={() => updateBrandFilter('all')}
-              />
-            </div>
-            <button
-              type="button"
-              onClick={handleResetProductFilters}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-[#A56572] hover:text-[#7D4652] cursor-pointer"
-            >
-              <X className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Clear filters</span>
-            </button>
-          </div>
-        )}
+        {/* Separate Blog Posts Section */}
+        {blogArticles.length > 0 && (
+          <div id="category-blog-posts" className="border-t border-[#EAE1D6] pt-14 scroll-mt-24">
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
+              <div>
+                <p className="text-[11px] uppercase tracking-[0.18em] text-[#A56572] font-medium mb-1">
+                  Editorial Blog
+                </p>
+                <h2 className="font-serif text-3xl font-semibold text-[#34312F] capitalize">
+                  {pageTitle} Blog Posts
+                </h2>
+                <span className="text-xs text-[#7B736C] tabular-nums">
+                  {blogArticles.length} {blogArticles.length === 1 ? 'post' : 'posts'}
+                </span>
+              </div>
 
-        {visibleArticles.length > 0 ? (
-          <>
+              <Link
+                to={`/blog?category=${encodeURIComponent(mainSlug)}${
+                  subslug ? `&subcategory=${encodeURIComponent(subslug)}` : ''
+                }`}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-[#A56572] hover:text-[#34312F] transition-colors self-start sm:self-auto whitespace-nowrap"
+              >
+                <span>View all in Blog</span>
+                <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
+              </Link>
+            </div>
+
             <ScrollReveal stagger className="grid grid-cols-1 md:grid-cols-3 gap-7">
-              {visibleArticles.map((art) => (
-                <ArticleCard
-                  key={art.id}
-                  article={art}
-                  showTypeLabel={feedType === 'all' && hasMixedTypes}
-                />
+              {visibleBlogArticles.map((art) => (
+                <ArticleCard key={art.id} article={art} />
               ))}
             </ScrollReveal>
-            {hasMoreArticles && (
+
+            {hasMoreBlogs && (
               <div className="mt-10 text-center">
                 <button
                   type="button"
-                  onClick={() => setVisibleCount((c) => c + CATEGORY_PAGE_SIZE)}
+                  onClick={() => setVisibleBlogsCount((c) => c + CATEGORY_PAGE_SIZE)}
                   className="px-7 py-2.5 bg-[#FFFDFA] border border-[#DFD5CA] hover:border-[#A56572] hover:text-[#A56572] text-sm font-medium text-[#34312F] rounded-full transition-colors cursor-pointer"
                 >
-                  Load More ({filteredArticles.length - visibleCount} remaining)
+                  Load More Posts ({blogArticles.length - visibleBlogsCount} remaining)
                 </button>
               </div>
-            )}
-          </>
-        ) : (
-          <div className="bg-[#F4ECE7] border border-[#E8DDD4] rounded-3xl p-10 text-center">
-            {productFiltersActive ? (
-              <>
-                <p className="font-serif text-2xl text-[#34312F] mb-2">
-                  No matching stories or reviews found
-                </p>
-                <p className="text-sm text-[#5E5751] mb-5">
-                  Try clearing the brand filter to explore more {pageTitle.toLowerCase()} picks.
-                </p>
-                <button
-                  type="button"
-                  onClick={handleResetProductFilters}
-                  className="inline-block px-6 py-2.5 bg-[#A56572] hover:bg-[#925562] text-white text-sm font-medium rounded-full transition-colors cursor-pointer"
-                >
-                  Reset Filters
-                </button>
-              </>
-            ) : (
-              <>
-                <p className="font-serif text-2xl text-[#34312F] mb-2">New reviews coming soon</p>
-                <p className="text-sm text-[#5E5751] mb-5">
-                  Our editors are currently testing picks in {pageTitle}. Explore all published reviews below.
-                </p>
-                <Link
-                  to="/reviews"
-                  className="inline-block px-6 py-2.5 bg-[#A56572] hover:bg-[#925562] text-white text-sm font-medium rounded-full transition-colors"
-                >
-                  Browse All Reviews
-                </Link>
-              </>
             )}
           </div>
         )}
@@ -574,7 +596,7 @@ export function CategoryPage({ mainSlug: propMainSlug }: { mainSlug?: string }) 
       {(mainSlug === 'beauty' || mainSlug === 'fashion' || mainSlug === 'home-decor') && (
         <AdSlot
           placement={`${mainSlug}-mid` as AdPlacementId}
-          subcategoryKey={subslug ? `${mainSlug}/${subslug}` : undefined}
+          subcategoryKey={subslug ? `${mainSlug}/${subslug}` : mainSlug}
           containerClassName="max-w-6xl mx-auto px-5 sm:px-8 pb-10"
         />
       )}

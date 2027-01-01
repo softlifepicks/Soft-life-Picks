@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate } from 'react-router-dom';
 import {
   BarChart3,
@@ -169,6 +169,23 @@ export function AdminShell({
   const activeGroup = groupedSections.find((g) =>
     g.items.some((item) => item.id === activeSection)
   );
+  const hasSiblingTabs = Boolean(activeGroup && activeGroup.items.length > 1);
+  const headerRef = useRef<HTMLElement | null>(null);
+  const [headerHeight, setHeaderHeight] = useState<number>(hasSiblingTabs ? 104 : 64);
+
+  useEffect(() => {
+    const el = headerRef.current;
+    if (!el) return;
+    const measure = () => {
+      const next = Math.ceil(el.getBoundingClientRect().height);
+      if (next > 0) setHeaderHeight(next);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [hasSiblingTabs, activeSection, authReady, isAuthorizedTeamMember]);
 
   // Ensure the active group is always expanded when navigating directly to a route.
   useEffect(() => {
@@ -356,7 +373,10 @@ export function AdminShell({
   };
 
   return (
-    <div className="min-h-screen bg-[#FAF7F4] text-[#34312F] flex">
+    <div
+      className="min-h-screen bg-[#FAF7F4] text-[#34312F] flex"
+      style={{ '--admin-sticky-top': `${headerHeight}px` } as React.CSSProperties}
+    >
       {/* Mobile Slide-Over Drawer */}
       {mobileOpen && (
         <div
@@ -386,7 +406,10 @@ export function AdminShell({
 
       {/* Main Content */}
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-sm border-b border-[#EAE1D8] shrink-0">
+        <header
+          ref={headerRef}
+          className="sticky top-0 z-30 bg-white/95 backdrop-blur-sm border-b border-[#EAE1D8] shrink-0"
+        >
           <div className="h-16 px-4 sm:px-6 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
               <button

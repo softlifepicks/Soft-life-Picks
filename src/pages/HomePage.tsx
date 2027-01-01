@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, Flame } from 'lucide-react';
 import { useSiteData } from '../context/SiteDataContext';
-import { applySeoMeta, getArticleUrl } from '../lib/seo';
+import { applySeoMeta, getArticleUrl, resolveFeaturedImageAlt } from '../lib/seo';
 import { isProductReviewArticle } from '../lib/articleKind';
 import { prefetchRoute } from '../lib/routePrefetch';
 import { PublicLayout } from '../components/PublicLayout';
@@ -275,6 +275,9 @@ export function HomePage() {
                       src={cat.bannerImage}
                       alt={cat.bannerAlt || cat.name}
                       fallbackTitle={cat.name}
+                      width={640}
+                      height={480}
+                      sizes="(max-width: 768px) 100vw, 33vw"
                       className="w-full h-full object-cover matte-img-zoom"
                     />
                   </div>
@@ -395,25 +398,59 @@ export function HomePage() {
                   <ArrowRight className="w-3.5 h-3.5" />
                 </Link>
               </ScrollReveal>
-              <ScrollReveal stagger className="grid grid-cols-1 md:grid-cols-3 gap-5">
+              <ScrollReveal stagger className="grid grid-cols-1 md:grid-cols-3 gap-7">
                 {trendingArticles.map((art, i) => {
                   const views = viewsMap.get(art.id) || 0;
+                  const excerpt = art.shortDescription || art.summary || '';
+                  const categoryLabel = (art.categorySlug || '')
+                    .split('-')
+                    .filter(Boolean)
+                    .map((s) => s.charAt(0).toUpperCase() + s.slice(1))
+                    .join(' ');
                   return (
                     <Link
                       key={`home-trend-${art.id}`}
                       to={getArticleUrl(art)}
                       onMouseEnter={() => prefetchRoute(getArticleUrl(art))}
                       onFocus={() => prefetchRoute(getArticleUrl(art))}
-                      className="group matte-card rounded-2xl p-5 flex items-start gap-4"
+                      className="group matte-card rounded-2xl overflow-hidden flex flex-col"
                     >
-                      <span className="font-serif text-2xl font-semibold text-[#A56572] shrink-0">
-                        0{i + 1}
-                      </span>
-                      <div className="min-w-0 flex-1">
+                      <div className="relative aspect-[16/10] overflow-hidden bg-[#F2EAE2]">
+                        <EditorialImage
+                          src={art.featuredImage}
+                          alt={resolveFeaturedImageAlt(
+                            art.featuredImageAlt,
+                            art.featuredImage,
+                            art.title
+                          )}
+                          fallbackTitle={art.title}
+                          width={640}
+                          height={400}
+                          sizes="(max-width: 768px) 100vw, 33vw"
+                          className="w-full h-full object-cover matte-img-zoom"
+                        />
+                        <span
+                          aria-hidden="true"
+                          className="absolute top-3 left-3 inline-flex items-center justify-center w-8 h-8 rounded-full bg-[#FCF9F4]/95 border border-[#EAE1D6] font-serif text-sm font-semibold text-[#A56572] matte-shadow-xs tabular-nums transition-transform duration-300 md:group-hover:scale-105"
+                        >
+                          0{i + 1}
+                        </span>
+                      </div>
+                      <div className="p-4 sm:p-5 flex-1 flex flex-col">
+                        {categoryLabel && (
+                          <span className="text-[11px] uppercase tracking-wider font-medium text-[#A56572] mb-1.5">
+                            {categoryLabel}
+                          </span>
+                        )}
                         <h3 className="font-serif text-lg font-semibold text-[#34312F] group-hover:text-[#A56572] transition-colors line-clamp-2 leading-snug">
                           {art.title}
                         </h3>
-                        <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-[#7B736C]">
+                        {excerpt && (
+                          <p className="mt-2 text-xs text-[#6E665F] line-clamp-2 leading-relaxed">
+                            {excerpt}
+                          </p>
+                        )}
+                        <div className="mt-auto pt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#7B736C]">
                           <ReadingTimeBadge article={art} size="xs" />
                           {views > 0 && (
                             <span className="tabular-nums">{views.toLocaleString()} readers</span>

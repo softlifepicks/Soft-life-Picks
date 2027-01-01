@@ -12,7 +12,11 @@ import {
 } from 'lucide-react';
 import { AdCreativeRenderer } from '../../components/ads/AdSlot';
 import { useSiteData } from '../../context/SiteDataContext';
-import { saveAdCampaign } from '../../lib/adService';
+import {
+  HUB_PLACEMENTS,
+  NON_SUBCATEGORY_PLACEMENTS,
+  saveAdCampaign,
+} from '../../lib/adService';
 import {
   IMAGE_FILE_INPUT_ACCEPT,
   validateImageFileForUpload,
@@ -35,6 +39,7 @@ interface AdCampaignEditorProps {
   initialCampaign: AdCampaign | null;
   creatives: AdCreative[];
   defaultBadgeLabel: string;
+  disabledPlacements?: AdPlacementId[];
   currentUserId: string;
   onSaved: (campaign: AdCampaign) => Promise<void>;
   onCancel: () => void;
@@ -82,6 +87,7 @@ export function AdCampaignEditor({
   initialCampaign,
   creatives,
   defaultBadgeLabel,
+  disabledPlacements = [],
   currentUserId,
   onSaved,
   onCancel,
@@ -195,6 +201,34 @@ export function AdCampaignEditor({
       return !parentSlugsWithKidsInScope.has(c.slug);
     });
   }, [categories, filteredSubcategoryGroups, subcategoryScopeTab]);
+
+  const disabledPlacementSet = useMemo(
+    () => new Set<AdPlacementId>(disabledPlacements),
+    [disabledPlacements]
+  );
+
+  const selectedGlobalPlacements = useMemo(
+    () => form.placements.filter((id) => NON_SUBCATEGORY_PLACEMENTS.has(id)),
+    [form.placements]
+  );
+
+  const selectedDisabledPlacements = useMemo(
+    () => form.placements.filter((id) => disabledPlacementSet.has(id)),
+    [form.placements, disabledPlacementSet]
+  );
+
+  const knownSubcategoryKeys = useMemo(() => {
+    const keys = new Set<string>();
+    for (const g of subcategoryGroups) {
+      for (const item of g.items) keys.add(item.key);
+    }
+    return keys;
+  }, [subcategoryGroups]);
+
+  const staleSubcategoryKeys = useMemo(
+    () => (form.targetSubcategories || []).filter((k) => !knownSubcategoryKeys.has(k)),
+    [form.targetSubcategories, knownSubcategoryKeys]
+  );
 
   const selectedScopeCounts = useMemo(() => {
     const selected = new Set(form.targetSubcategories || []);
@@ -650,6 +684,14 @@ export function AdCampaignEditor({
               </span>
             </div>
 
+            {selectedDisabledPlacements.length > 0 && (
+              <div className="rounded-2xl border border-[#E5C996] bg-[#FDF8EE] px-4 py-3 text-xs text-[#735116]">
+                {selectedDisabledPlacements.length === 1
+                  ? '1 selected placement is currently disabled globally in Ad Settings and will not display until re-enabled.'
+                  : `${selectedDisabledPlacements.length} selected placements are currently disabled globally in Ad Settings and will not display until re-enabled.`}
+              </div>
+            )}
+
             <div className="space-y-4">
               {PLACEMENT_GROUPS.map((group) => {
                 const items = AD_PLACEMENTS.filter((p) => p.group === group);
@@ -671,6 +713,9 @@ export function AdCampaignEditor({
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       {items.map((pl) => {
                         const checked = form.placements.includes(pl.id);
+                        const isGloballyDisabled = disabledPlacementSet.has(pl.id);
+                        const ignoresSubcategories = NON_SUBCATEGORY_PLACEMENTS.has(pl.id);
+                        const isHubPlacement = HUB_PLACEMENTS.has(pl.id);
                         return (
                           <button
                             key={pl.id}
@@ -678,22 +723,40 @@ export function AdCampaignEditor({
                             onClick={() => togglePlacement(pl.id)}
                             className={`flex items-start gap-2.5 p-3 rounded-xl border text-left transition-colors cursor-pointer ${
                               checked
-                                ? 'bg-[#F4E8E5] border-[#A56572]'
+                                ? isGloballyDisabled
+                                  ? 'bg-[#FDF8EE] border-[#D6A654] border-dashed'
+                                  : 'bg-[#F4E8E5] border-[#A56572]'
                                 : 'bg-[#FAF7F4] border-[#EAE1D8] hover:border-[#C9A98F]'
                             }`}
                           >
                             <span
                               className={`mt-0.5 w-4 h-4 rounded flex items-center justify-center shrink-0 border ${
                                 checked
-                                  ? 'bg-[#A56572] border-[#A56572] text-white'
+                                  ? isGloballyDisabled
+                                    ? 'bg-[#B98220] border-[#B98220] text-white'
+                                    : 'bg-[#A56572] border-[#A56572] text-white'
                                   : 'bg-white border-[#D4C7BB]'
                               }`}
                             >
                               {checked && <Check className="w-3 h-3" />}
                             </span>
-                            <div className="min-w-0">
-                              <p className="text-xs font-medium text-[#34312F]">{pl.label}</p>
-                              <p className="text-[10px] text-[#7B736C]">{pl.recommendedSize}</p>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center justify-between gap-2">
+                                <p className="text-xs font-medium text-[#34312F] truncate">{pl.label}</p>
+                                {isGloballyDisabled && (
+                                  <span className="text-[10px] font-medium text-[#8C6115] shrink-0">
+                                    Disabled
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-[10px] text-[#7B736C]">
+                                {pl.recommendedSize}
+                                {ignoresSubcategories
+                                  ? ' · Ignores subcategories'
+                                  : isHubPlacement
+                                  ? ' · Shows on unfiltered hub'
+                                  : ''}
+                              </p>
                             </div>
                           </button>
                         );
@@ -712,7 +775,7 @@ export function AdCampaignEditor({
                       Subcategory Targeting <span className="font-normal text-[#8A8078]">(Optional)</span>
                     </h3>
                     <p className="text-[11px] text-[#7B736C] mt-0.5">
-                      Applies to both review posts and blog posts. Leave empty to show everywhere, or pick specific subcategories to narrow delivery.
+                      Applies to category, review, and blog pages. Leave empty to show everywhere, or pick specific subcategories to narrow delivery.
                     </p>
                   </div>
                   <div className="flex items-center gap-3 shrink-0">
@@ -733,34 +796,74 @@ export function AdCampaignEditor({
                   </div>
                 </div>
 
+                {(form.targetSubcategories?.length || 0) > 0 && selectedGlobalPlacements.length > 0 && (
+                  <p className="text-[11px] text-[#735116] bg-[#FDF8EE] border border-[#E5C996] rounded-xl px-3.5 py-2.5">
+                    Note: Selected global placements (
+                    <span className="font-medium">
+                      {selectedGlobalPlacements
+                        .map((id) => AD_PLACEMENTS.find((p) => p.id === id)?.label || id)
+                        .join(', ')}
+                    </span>
+                    ) always ignore subcategory targeting and display sitewide.
+                  </p>
+                )}
+
+                {staleSubcategoryKeys.length > 0 && (
+                  <div className="rounded-xl border border-[#E7C6C6] bg-[#FCF4F4] px-3.5 py-2.5 space-y-2">
+                    <p className="text-[11px] text-[#7C3434]">
+                      Saved subcategories no longer found in your catalog (click to remove):
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {staleSubcategoryKeys.map((key) => (
+                        <button
+                          key={`stale-${key}`}
+                          type="button"
+                          onClick={() => toggleSubcategory(key)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white border border-[#DFB9B9] text-[11px] font-medium text-[#7C3434] hover:bg-[#F9EAEA] cursor-pointer"
+                        >
+                          <span>{key}</span>
+                          <X className="w-3 h-3" />
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 {/* Scope filter tabs for Review Posts vs Blog Posts */}
-                <div className="inline-flex items-center gap-1 p-1 rounded-full bg-[#FAF7F4] border border-[#E5DBD1]">
-                  {([
-                    { id: 'all' as const, label: 'All Subcategories', count: selectedScopeCounts.all },
-                    { id: 'reviews' as const, label: 'Review Posts', count: selectedScopeCounts.reviews },
-                    { id: 'blog' as const, label: 'Blog Posts', count: selectedScopeCounts.blog },
-                  ]).map((t) => {
-                    const active = subcategoryScopeTab === t.id;
-                    return (
-                      <button
-                        key={t.id}
-                        type="button"
-                        onClick={() => setSubcategoryScopeTab(t.id)}
-                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-medium transition-colors cursor-pointer ${
-                          active
-                            ? 'bg-white text-[#34312F] shadow-xs'
-                            : 'text-[#6B645E] hover:text-[#34312F]'
-                        }`}
-                      >
-                        <span>{t.label}</span>
-                        {t.count > 0 && (
-                          <span className="text-[10px] font-semibold text-[#A56572] tabular-nums">
-                            ({t.count})
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
+                <div className="space-y-1.5">
+                  <div className="inline-flex items-center gap-1 p-1 rounded-full bg-[#FAF7F4] border border-[#E5DBD1]">
+                    {([
+                      { id: 'all' as const, label: 'All Subcategories', count: selectedScopeCounts.all },
+                      { id: 'reviews' as const, label: 'Review Posts', count: selectedScopeCounts.reviews },
+                      { id: 'blog' as const, label: 'Blog Posts', count: selectedScopeCounts.blog },
+                    ]).map((t) => {
+                      const active = subcategoryScopeTab === t.id;
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => setSubcategoryScopeTab(t.id)}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-medium transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-white text-[#34312F] shadow-xs'
+                              : 'text-[#6B645E] hover:text-[#34312F]'
+                          }`}
+                        >
+                          <span>{t.label}</span>
+                          {t.count > 0 && (
+                            <span className="text-[10px] font-semibold text-[#A56572] tabular-nums">
+                              ({t.count})
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {subcategoryScopeTab !== 'all' && (
+                    <p className="text-[10px] text-[#7B736C] px-1">
+                      This tab filters the checklist only. Subcategories marked <strong>Both</strong> apply to whichever Review or Blog placements you selected above.
+                    </p>
+                  )}
                 </div>
 
                 <div className="space-y-3.5">

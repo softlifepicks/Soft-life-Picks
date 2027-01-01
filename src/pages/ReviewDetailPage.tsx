@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowRight, Bookmark, Check, Link2, MessageCircle, Star, Sto
 import { useAuth } from '../context/AuthContext';
 import { useSiteData } from '../context/SiteDataContext';
 import { useWishlist } from '../context/WishlistContext';
+import { useAds } from '../context/AdContext';
 import { AdSlot } from '../components/ads/AdSlot';
 import { fetchArticleBySlugForAdmin, recordArticleView, trackAffiliateClick } from '../lib/cmsService';
 import {
@@ -54,6 +55,7 @@ import {
 } from '../components/ReadingProgressBar';
 import { ReadingTimeBadge } from '../components/ReadingTimeBadge';
 import { ReviewFaqAccordion } from '../components/ReviewFaqAccordion';
+import { ReviewStickyBuyBar } from '../components/ReviewStickyBuyBar';
 import { EditorialImage } from '../components/EditorialImage';
 import { AffiliateButton } from '../components/AffiliateButton';
 import { AuthorProfileCard } from '../components/AuthorProfileCard';
@@ -95,6 +97,51 @@ function formatSlugLabel(slug?: string): string {
     .join(' ');
 }
 
+function splitEditorialHtmlForMidAd(html: string): { before: string; after: string } {
+  if (!html || typeof DOMParser === 'undefined') {
+    return { before: html, after: '' };
+  }
+  try {
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(html, 'text/html');
+    const nodes = Array.from(doc.body.childNodes).filter(
+      (n) => n.nodeType === 1 || (n.nodeType === 3 && (n.textContent || '').trim().length > 0)
+    );
+    const elementCount = nodes.filter((n) => n.nodeType === 1).length;
+    if (elementCount < 4) {
+      return { before: html, after: '' };
+    }
+    const isHeading = (node: Node | undefined) =>
+      Boolean(node && node.nodeType === 1 && /^H[1-6]$/i.test((node as Element).tagName));
+
+    let splitIdx = Math.floor(nodes.length / 2);
+    // Avoid stranding a heading directly above the ad without its paragraph.
+    while (splitIdx > 1 && isHeading(nodes[splitIdx - 1])) {
+      splitIdx -= 1;
+    }
+    if (splitIdx < 2 || splitIdx >= nodes.length - 1) {
+      return { before: html, after: '' };
+    }
+
+    const escapeText = (value: string) =>
+      value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const serializeNode = (node: Node) =>
+      node.nodeType === 1
+        ? (node as Element).outerHTML
+        : `<p>${escapeText(node.textContent || '')}</p>`;
+
+    const before = nodes.slice(0, splitIdx).map(serializeNode).join('');
+    const after = nodes.slice(splitIdx).map(serializeNode).join('');
+
+    if (!before.trim() || !after.trim()) {
+      return { before: html, after: '' };
+    }
+    return { before, after };
+  } catch {
+    return { before: html, after: '' };
+  }
+}
+
 export function ReviewDetailPage() {
   const { slug } = useParams<{
     categorySlug?: string;
@@ -103,6 +150,7 @@ export function ReviewDetailPage() {
   }>();
   const { isAuthorizedTeamMember } = useAuth();
   const { articles, products, categories, publicAuthors, globalSettings } = useSiteData();
+  const { device } = useAds();
   const {
     isSaved,
     isProductSaved,
@@ -125,6 +173,7 @@ export function ReviewDetailPage() {
   });
   const [qaSummary, setQaSummary] = useState<QaSummarySnapshot | null>(null);
   const articleRef = useRef<HTMLElement>(null);
+  const showcaseRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
     const syncPace = () => setReadingPace(loadReadingPace());
@@ -657,6 +706,11 @@ export function ReviewDetailPage() {
     ].filter(Boolean) as Array<{ id: string; label: string; level?: 2 | 3 }>;
   }, [article, contentHeadings, effectiveFaqs.length]);
 
+  const contentParts = useMemo(
+    () => splitEditorialHtmlForMidAd(processedContentHtml),
+    [processedContentHtml]
+  );
+
   if (!article) {
     if (loadingDraft) {
       return (
@@ -696,6 +750,11 @@ export function ReviewDetailPage() {
   }
 
   const isReview = isProductReviewArticle(article);
+  const articleSubcategoryKey = article.categorySlug
+    ? article.subcategorySlug
+      ? `${article.categorySlug}/${article.subcategorySlug}`
+      : article.categorySlug
+    : undefined;
   const amazonUrl = article.amazonUrl || linkedProduct?.amazonUrl || '';
   const affiliateLinkId = article.affiliateLinkId || linkedProduct?.affiliateLinkId;
   const effectivePros =
@@ -884,6 +943,9 @@ export function ReviewDetailPage() {
             src={linkedProduct?.image || article.featuredImage}
             alt={productDisplayName}
             fallbackTitle={productDisplayName}
+            width={160}
+            height={160}
+            sizes="80px"
             className="w-full h-full object-cover"
           />
         </div>
@@ -1044,8 +1106,9 @@ export function ReviewDetailPage() {
         {/* Product Showcase Buy Box (Reviews) vs. Editorial Hero Image (Blog Stories) */}
         {isReview ? (
         <section
+          ref={showcaseRef}
           aria-label="Product showcase"
-          className="bg-[#FFFDFA] border border-[#EAE1D6] rounded-3xl p-5 sm:p-8 matte-shadow-xs mb-12"
+          className="bg-[#FFFDFA] border border-[#EAE1D6] rounded-3xl p-5 sm:p-8 matte-shadow-xs mb-5"
         >
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
             {/* Left: Interactive Gallery */}
@@ -1056,6 +1119,10 @@ export function ReviewDetailPage() {
                     src={activeMainImage}
                     alt={resolveFeaturedImageAlt(article.featuredImageAlt, activeMainImage, productDisplayName)}
                     eager
+                    fetchPriority="high"
+                    width={800}
+                    height={600}
+                    sizes="(max-width: 1024px) 100vw, 540px"
                     fallbackTitle={productDisplayName}
                     className="w-full h-full object-cover matte-img-zoom"
                   />
@@ -1082,6 +1149,9 @@ export function ReviewDetailPage() {
                         <EditorialImage
                           src={photo}
                           alt={`${productDisplayName} photo ${idx + 1}`}
+                          width={160}
+                          height={160}
+                          sizes="96px"
                           className="w-full h-full object-cover"
                         />
                       </button>
@@ -1266,6 +1336,10 @@ export function ReviewDetailPage() {
                 src={activeMainImage}
                 alt={resolveFeaturedImageAlt(article.featuredImageAlt, activeMainImage, article.title)}
                 eager
+                fetchPriority="high"
+                width={960}
+                height={640}
+                sizes="(max-width: 1024px) 100vw, 720px"
                 fallbackTitle={article.title}
                 className="w-full h-auto block"
               />
@@ -1279,13 +1353,48 @@ export function ReviewDetailPage() {
         ) : null}
 
         {isReview && (
+          <nav
+            aria-label="Quick review sections"
+            className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-[#6B645E] mb-10 px-1"
+          >
+            <span className="uppercase tracking-[0.16em] text-[10px] font-semibold text-[#8C715B]">
+              Jump to
+            </span>
+            {article.productOverview && (
+              <a href="#overview" className="hover:text-[#A56572] transition-colors font-medium">
+                Overview
+              </a>
+            )}
+            {article.designQuality && (
+              <a href="#design" className="hover:text-[#A56572] transition-colors font-medium">
+                Design
+              </a>
+            )}
+            {(article.whoShouldBuy || article.whoMightSkip) && (
+              <a href="#fit" className="hover:text-[#A56572] transition-colors font-medium">
+                Who It&apos;s For
+              </a>
+            )}
+            {article.finalVerdict && (
+              <a href="#verdict" className="hover:text-[#A56572] transition-colors font-medium">
+                Final Verdict
+              </a>
+            )}
+            {effectiveFaqs.length > 0 && (
+              <a href="#faqs" className="hover:text-[#A56572] transition-colors font-medium">
+                FAQs
+              </a>
+            )}
+            <a href="#comments" className="hover:text-[#A56572] transition-colors font-medium">
+              Reader Q&amp;A
+            </a>
+          </nav>
+        )}
+
+        {isReview && (
           <AdSlot
             placement="product-details-top"
-            subcategoryKey={
-              article.categorySlug && article.subcategorySlug
-                ? `${article.categorySlug}/${article.subcategorySlug}`
-                : undefined
-            }
+            subcategoryKey={articleSubcategoryKey}
             className="mb-10"
           />
         )}
@@ -1330,11 +1439,25 @@ export function ReviewDetailPage() {
               </section>
             )}
 
-            {safeContentHtml && (
+            {contentParts.before && (
               <section
                 className="editorial-prose pt-1"
-                dangerouslySetInnerHTML={{ __html: safeContentHtml }}
+                dangerouslySetInnerHTML={{ __html: contentParts.before }}
               />
+            )}
+
+            {contentParts.after && (
+              <>
+                <AdSlot
+                  placement={isReview ? 'product-details-in-content' : 'blog-article-in-content'}
+                  slotId={isReview ? 'review-in-content' : 'blog-in-content'}
+                  subcategoryKey={articleSubcategoryKey}
+                />
+                <section
+                  className="editorial-prose"
+                  dangerouslySetInnerHTML={{ __html: contentParts.after }}
+                />
+              </>
             )}
 
             {(article.whoShouldBuy || article.whoMightSkip) && (
@@ -1391,20 +1514,29 @@ export function ReviewDetailPage() {
               </section>
             )}
 
-            <AdSlot
-              placement={isReview ? 'product-details-in-content' : 'blog-article-in-content'}
-              slotId={isReview ? 'review-in-content' : 'blog-in-content'}
-              subcategoryKey={
-                article.categorySlug && article.subcategorySlug
-                  ? `${article.categorySlug}/${article.subcategorySlug}`
-                  : undefined
-              }
-            />
+            {!contentParts.after && (
+              <AdSlot
+                placement={isReview ? 'product-details-in-content' : 'blog-article-in-content'}
+                slotId={isReview ? 'review-in-content' : 'blog-in-content'}
+                subcategoryKey={articleSubcategoryKey}
+              />
+            )}
 
             <ReviewFaqAccordion faqs={effectiveFaqs} resetKey={article.slug} />
 
             {/* Mobile Check Price Product Card (placed directly after FAQ) */}
             {sidebarProductCard && <div className="lg:hidden">{sidebarProductCard}</div>}
+
+            {/* Mobile/Tablet fallback for sidebar ad so only one AdSlot instance mounts per page */}
+            {device !== 'desktop' && (
+              <div className="lg:hidden">
+                <AdSlot
+                  placement={isReview ? 'product-details-sidebar' : 'blog-article-sidebar'}
+                  slotId={isReview ? 'review-sidebar' : 'blog-sidebar'}
+                  subcategoryKey={articleSubcategoryKey}
+                />
+              </div>
+            )}
 
             {/* Mobile Saved Passages (placed directly before Author section) */}
             <div className="lg:hidden">{savedPassagesCard}</div>
@@ -1690,34 +1822,28 @@ export function ReviewDetailPage() {
 
             {sidebarProductCard && <div className="hidden lg:block">{sidebarProductCard}</div>}
 
-            <div className="hidden lg:block">
-              <AdSlot
-                placement={isReview ? 'product-details-sidebar' : 'blog-article-sidebar'}
-                slotId={isReview ? 'review-sidebar' : 'blog-sidebar'}
-                subcategoryKey={
-                  article.categorySlug && article.subcategorySlug
-                    ? `${article.categorySlug}/${article.subcategorySlug}`
-                    : undefined
-                }
-              />
-            </div>
+            {device === 'desktop' && (
+              <div className="hidden lg:block">
+                <AdSlot
+                  placement={isReview ? 'product-details-sidebar' : 'blog-article-sidebar'}
+                  slotId={isReview ? 'review-sidebar' : 'blog-sidebar'}
+                  subcategoryKey={articleSubcategoryKey}
+                />
+              </div>
+            )}
           </aside>
         </div>
       </div>
 
       <AdSlot
         placement={isReview ? 'product-details-bottom' : 'blog-article-bottom'}
-        subcategoryKey={
-          article.categorySlug && article.subcategorySlug
-            ? `${article.categorySlug}/${article.subcategorySlug}`
-            : undefined
-        }
+        subcategoryKey={articleSubcategoryKey}
         containerClassName="max-w-6xl mx-auto px-5 sm:px-8 pt-6 pb-2"
       />
 
       {/* Related Catalog Products (Reviews only) */}
       {isReview && relatedProducts.length > 0 && (
-        <section className="max-w-6xl mx-auto px-5 sm:px-8 pt-6 pb-4">
+        <section className="cv-auto max-w-6xl mx-auto px-5 sm:px-8 pt-6 pb-4">
           <div className="border-t border-[#EFE8E1] pt-12">
             <h2 className="font-serif text-3xl font-semibold text-[#34312F] mb-8">
               Recommended Products in {categoryName}
@@ -1790,6 +1916,31 @@ export function ReviewDetailPage() {
         }
         onClose={() => setCitationHighlight(null)}
       />
+      {isReview && amazonUrl && (
+        <ReviewStickyBuyBar
+          targetRef={showcaseRef}
+          resetKey={article.slug}
+          productName={productDisplayName}
+          brandName={brandName}
+          price={linkedProduct?.price}
+          rating={article.productRating ?? linkedProduct?.rating}
+          imageUrl={linkedProduct?.image || activeMainImage}
+          amazonUrl={amazonUrl}
+          affiliateLinkId={affiliateLinkId}
+          productId={linkedProduct?.id || article.productId}
+          articleId={article.id}
+          articleSlug={article.slug}
+          hasVerdict={Boolean(article.finalVerdict)}
+          isSaved={
+            linkedProduct
+              ? isProductSaved(linkedProduct.id)
+              : isSaved(article.id) || isSaved(article.slug)
+          }
+          onToggleSave={() =>
+            linkedProduct ? toggleProductWishlist(linkedProduct) : toggleWishlist(article)
+          }
+        />
+      )}
     </PublicLayout>
   );
 }

@@ -31,7 +31,7 @@ const UTM_KEYS: Array<keyof UtmParams> = [
   'utm_content',
 ];
 
-function sanitizeUtmValue(raw: string | null | undefined, maxLen = 40): string {
+export function sanitizeUtmValue(raw: string | null | undefined, maxLen = 40): string {
   if (!raw) return '';
   return raw
     .trim()

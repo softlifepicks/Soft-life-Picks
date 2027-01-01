@@ -446,6 +446,7 @@
         "desktopClicks": { "type": "number" },
         "mobileClicks": { "type": "number" },
         "tabletClicks": { "type": "number" },
+        "rendered": { "type": "number" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "campaignId", "impressions", "clicks", "desktopImpressions", "mobileImpressions", "tabletImpressions", "desktopClicks", "mobileClicks", "tabletClicks", "updatedAt"]
@@ -460,9 +461,25 @@
         "placement": { "type": "string", "minLength": 1, "maxLength": 64 },
         "impressions": { "type": "number" },
         "clicks": { "type": "number" },
+        "rendered": { "type": "number" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "campaignId", "placement", "impressions", "clicks", "updatedAt"]
+    },
+    "AdDailyStat": {
+      "title": "AdDailyStat",
+      "description": "Daily rendered, viewable impression, and click counters per campaign keyed by campaignId__YYYY-MM-DD.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 12, "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "campaignId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$" },
+        "rendered": { "type": "number" },
+        "impressions": { "type": "number" },
+        "clicks": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "campaignId", "date", "rendered", "impressions", "clicks", "updatedAt"]
     },
     "SeoAuditSnapshot": {
       "title": "SeoAuditSnapshot",
@@ -885,6 +902,10 @@
     "/adPlacementStats/{statId}": {
       "schema": { "$ref": "#/entities/AdPlacementStat" },
       "description": "Aggregate campaign impressions and clicks per placement slot."
+    },
+    "/adDailyStats/{statId}": {
+      "schema": { "$ref": "#/entities/AdDailyStat" },
+      "description": "Daily rendered, viewable impression, and click counters per campaign."
     },
     "/seoAuditSnapshots/{snapshotId}": {
       "schema": { "$ref": "#/entities/SeoAuditSnapshot" },

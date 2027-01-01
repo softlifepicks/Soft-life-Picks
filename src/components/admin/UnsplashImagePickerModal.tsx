@@ -113,14 +113,27 @@ export function UnsplashImagePickerModal({
         const resp = await fetch(`/api/media/unsplash/search?${params.toString()}`, {
           headers: { Authorization: `Bearer ${token}` },
         });
-        const data = (await resp.json().catch(() => ({}))) as {
+        const contentType = (resp.headers.get('content-type') || '').toLowerCase();
+        if (!contentType.includes('application/json')) {
+          setConfigured(false);
+          setResults([]);
+          setError(
+            'Live Unsplash search needs the app backend server, which is not active on this static hosting URL (.web.app). Open the admin panel from your AI Studio / full-stack server URL to search Unsplash.'
+          );
+          return;
+        }
+        const data = (await resp.json().catch(() => null)) as {
           configured?: boolean;
           message?: string;
           error?: string;
           page?: number;
           totalPages?: number;
           results?: UnsplashPhotoResult[];
-        };
+        } | null;
+
+        if (!data) {
+          throw new Error(`Unsplash search returned an invalid response (HTTP ${resp.status}).`);
+        }
 
         if (data.configured === false) {
           setConfigured(false);

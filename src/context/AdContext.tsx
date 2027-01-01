@@ -2,10 +2,13 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import {
   detectDeviceType,
   fetchPublicAdsBundle,
+  isCampaignScheduledActive,
+  matchesDeviceTargeting,
   matchesSubcategoryTargeting,
   selectAdForPlacement,
   trackAdClick,
   trackAdImpression,
+  trackAdRender,
 } from '../lib/adService';
 import {
   DEFAULT_AD_SETTINGS,
@@ -75,6 +78,7 @@ interface AdContextValue {
     pageKey: string,
     subcategoryKey?: string
   ) => AdCampaign | null;
+  recordRender: (campaignId: string, placement: AdPlacementId) => void;
   recordImpression: (campaignId: string, placement: AdPlacementId) => void;
   recordClick: (campaignId: string, placement: AdPlacementId) => void;
   refreshAds: () => Promise<void>;
@@ -154,7 +158,9 @@ export function AdProvider({ children }: { children: React.ReactNode }) {
           existing.status === 'active' &&
           existing.ownerApproved &&
           existing.placements.includes(placement) &&
-          matchesSubcategoryTargeting(existing, subcategoryKey, placement)
+          matchesSubcategoryTargeting(existing, subcategoryKey, placement) &&
+          matchesDeviceTargeting(existing, device) &&
+          isCampaignScheduledActive(existing)
         ) {
           return existing;
         }
@@ -180,6 +186,13 @@ export function AdProvider({ children }: { children: React.ReactNode }) {
     [campaigns, device, settings]
   );
 
+  const recordRender = useCallback(
+    (campaignId: string, placement: AdPlacementId) => {
+      trackAdRender(campaignId, placement, device, settings.impressionCooldownMinutes);
+    },
+    [device, settings.impressionCooldownMinutes]
+  );
+
   const recordImpression = useCallback(
     (campaignId: string, placement: AdPlacementId) => {
       trackAdImpression(campaignId, placement, device, settings.impressionCooldownMinutes);
@@ -201,12 +214,13 @@ export function AdProvider({ children }: { children: React.ReactNode }) {
       device,
       loading,
       pickCampaign,
+      recordRender,
       recordImpression,
       recordClick,
       refreshAds: () => refreshAds({ bustCache: true }),
       ensureAdsLoaded,
     }),
-    [campaigns, settings, device, loading, pickCampaign, recordImpression, recordClick, refreshAds, ensureAdsLoaded]
+    [campaigns, settings, device, loading, pickCampaign, recordRender, recordImpression, recordClick, refreshAds, ensureAdsLoaded]
   );
 
   return <AdContext.Provider value={value}>{children}</AdContext.Provider>;

@@ -112,6 +112,7 @@ export interface AdStat {
   campaignId: string;
   impressions: number;
   clicks: number;
+  rendered?: number;
   desktopImpressions: number;
   mobileImpressions: number;
   tabletImpressions: number;
@@ -125,6 +126,17 @@ export interface AdPlacementStat {
   id: string; // `${campaignId}__${placement}`
   campaignId: string;
   placement: AdPlacementId;
+  impressions: number;
+  clicks: number;
+  rendered?: number;
+  updatedAt?: unknown;
+}
+
+export interface AdDailyStat {
+  id: string; // `${campaignId}__${YYYY-MM-DD}`
+  campaignId: string;
+  date: string; // YYYY-MM-DD
+  rendered: number;
   impressions: number;
   clicks: number;
   updatedAt?: unknown;

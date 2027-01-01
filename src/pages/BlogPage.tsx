@@ -44,6 +44,7 @@ export function BlogPage() {
   const [selectedAuthor, setSelectedAuthor] = useState(initialAuthor);
   const [query, setQuery] = useState(initialQuery);
   const [visibleCount, setVisibleCount] = useState(BLOG_PAGE_SIZE);
+  const [trendingCategory, setTrendingCategory] = useState<string>('');
 
   useEffect(() => {
     setSelectedCategory(searchParams.get('category') || 'all');
@@ -174,22 +175,66 @@ export function BlogPage() {
     );
   }, [blogArticles]);
 
-  // Trending articles sorted by actual readership stats
-  const trendingArticles = useMemo(() => {
-    return [...blogArticles]
-      .sort((a, b) => {
+  // Category-based trending articles sorted by actual readership stats (never mixing all blogs)
+  const trendingCategoryGroups = useMemo(() => {
+    const bySlug = new Map<string, typeof blogArticles>();
+    for (const art of blogArticles) {
+      const slug = art.categorySlug || 'uncategorized';
+      const list = bySlug.get(slug) || [];
+      list.push(art);
+      bySlug.set(slug, list);
+    }
+
+    const sortByReads = (list: typeof blogArticles) =>
+      [...list].sort((a, b) => {
         const va = viewsMap.get(a.id) || 0;
         const vb = viewsMap.get(b.id) || 0;
         if (vb !== va) return vb - va;
         return (b.publishedAt || '').localeCompare(a.publishedAt || '');
-      })
-      .slice(0, 4);
-  }, [blogArticles, viewsMap]);
+      });
 
-  // Editor's Picks (manual admin selection)
+    const orderedSlugs: string[] = [];
+    for (const cat of topCategories) {
+      if (bySlug.has(cat.slug) && !orderedSlugs.includes(cat.slug)) {
+        orderedSlugs.push(cat.slug);
+      }
+    }
+    for (const slug of bySlug.keys()) {
+      if (!orderedSlugs.includes(slug)) orderedSlugs.push(slug);
+    }
+
+    return orderedSlugs.map((slug) => {
+      const cat = categories.find((c) => c.slug === slug && !c.parentSlug);
+      const name =
+        cat?.name ||
+        slug
+          .split('-')
+          .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : ''))
+          .join(' ');
+      return {
+        slug,
+        name,
+        articles: sortByReads(bySlug.get(slug) || []),
+      };
+    });
+  }, [blogArticles, categories, topCategories, viewsMap]);
+
+  const activeTrendingGroup = useMemo(
+    () =>
+      trendingCategoryGroups.find((g) => g.slug === trendingCategory) ||
+      trendingCategoryGroups[0] ||
+      null,
+    [trendingCategoryGroups, trendingCategory]
+  );
+
+  // Editor's Picks scoped strictly to the active category (never mixing categories together)
   const editorsPicks = useMemo(() => {
-    return blogArticles.filter((a) => a.bestPick || a.featured).slice(0, 3);
-  }, [blogArticles]);
+    if (!activeTrendingGroup) return [];
+    const shownIds = new Set(activeTrendingGroup.articles.slice(0, 4).map((a) => a.id));
+    return activeTrendingGroup.articles
+      .filter((a) => (a.bestPick || a.featured) && !shownIds.has(a.id))
+      .slice(0, 3);
+  }, [activeTrendingGroup]);
 
   // Collect popular tags cleanly
   const allTags = useMemo(() => {
@@ -519,8 +564,10 @@ export function BlogPage() {
       <AdSlot
         placement="blog-home-top"
         subcategoryKey={
-          selectedCategory !== 'all' && selectedSubcategory !== 'all'
-            ? `${selectedCategory}/${selectedSubcategory}`
+          selectedCategory !== 'all'
+            ? selectedSubcategory !== 'all'
+              ? `${selectedCategory}/${selectedSubcategory}`
+              : selectedCategory
             : undefined
         }
         containerClassName="max-w-6xl mx-auto px-5 sm:px-8 pt-10"
@@ -529,53 +576,90 @@ export function BlogPage() {
       {/* Trending Articles + Editor's Picks */}
       {!hasFilters && blogArticles.length > 1 && (
         <section className="max-w-6xl mx-auto px-5 sm:px-8 pt-14 space-y-14">
-          {/* Trending Based on Real Readership */}
-          <div>
-            <ScrollReveal className="flex items-center justify-between gap-4 mb-6">
-              <div>
-                <p className="inline-flex items-center gap-1.5 text-xs uppercase tracking-widest text-[#A56572] font-medium mb-1">
-                  <Flame className="w-3.5 h-3.5" />
-                  <span>Most Read This Week</span>
-                </p>
-                <h2 className="font-serif text-2xl sm:text-3xl font-semibold text-[#34312F]">
-                  Trending Articles
-                </h2>
-              </div>
-            </ScrollReveal>
-            <ScrollReveal stagger className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-              {trendingArticles.map((art, index) => {
-                const reads = viewsMap.get(art.id) || 0;
-                return (
-                  <Link
-                    key={`trend-${art.id}`}
-                    to={getArticleUrl(art)}
-                    className="group matte-card rounded-2xl p-4 flex flex-col justify-between gap-3"
-                  >
-                    <div className="space-y-2.5">
-                      <div className="flex items-center justify-between gap-2 text-[11px] text-[#8C715B]">
-                        <span className="font-serif text-lg font-semibold text-[#A56572]">
-                          0{index + 1}
-                        </span>
-                        <ReadingTimeBadge article={art} size="xs" />
-                      </div>
-                      <h3 className="font-serif text-lg font-semibold text-[#34312F] group-hover:text-[#A56572] transition-colors leading-snug line-clamp-2">
-                        {art.title}
-                      </h3>
-                    </div>
-                    <div className="flex items-center justify-between gap-2 text-xs text-[#7B736C]">
-                      <span className="capitalize">{art.categorySlug.replace(/-/g, ' ')}</span>
-                      {reads > 0 && (
-                        <span className="tabular-nums text-[11px]">{reads.toLocaleString()} reads</span>
-                      )}
-                    </div>
-                  </Link>
-                );
-              })}
-            </ScrollReveal>
-          </div>
+          {/* Trending by Category (strictly category-based, no mixed all-blogs view) */}
+          {activeTrendingGroup && (
+            <div>
+              <ScrollReveal className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
+                <div>
+                  <p className="inline-flex items-center gap-1.5 text-xs uppercase tracking-widest text-[#A56572] font-medium mb-1">
+                    <Flame className="w-3.5 h-3.5" />
+                    <span>By Category</span>
+                  </p>
+                  <h2 className="font-serif text-2xl sm:text-3xl font-semibold text-[#34312F]">
+                    {activeTrendingGroup.name} Blog Posts
+                  </h2>
+                </div>
 
-          {/* Editor's Picks */}
-          {editorsPicks.length > 0 && (
+                {trendingCategoryGroups.length > 1 && (
+                  <div
+                    role="tablist"
+                    aria-label="Choose blog category"
+                    className="flex flex-wrap items-center gap-2"
+                  >
+                    {trendingCategoryGroups.map((group) => {
+                      const active = group.slug === activeTrendingGroup.slug;
+                      return (
+                        <button
+                          key={`trend-cat-${group.slug}`}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => setTrendingCategory(group.slug)}
+                          className={`px-3.5 py-1.5 rounded-full text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap ${
+                            active
+                              ? 'bg-[#A56572] border-[#A56572] text-white'
+                              : 'bg-[#FFFDFA] border-[#DFD5CA] text-[#5E5751] hover:border-[#A56572] hover:text-[#34312F]'
+                          }`}
+                        >
+                          {group.name} ({group.articles.length})
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </ScrollReveal>
+
+              <ScrollReveal
+                key={`trend-grid-${activeTrendingGroup.slug}`}
+                stagger
+                className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5"
+              >
+                {activeTrendingGroup.articles.slice(0, 4).map((art, index) => {
+                  const reads = viewsMap.get(art.id) || 0;
+                  return (
+                    <Link
+                      key={`trend-${art.id}`}
+                      to={getArticleUrl(art)}
+                      className="group matte-card rounded-2xl p-4 flex flex-col justify-between gap-3"
+                    >
+                      <div className="space-y-2.5">
+                        <div className="flex items-center justify-between gap-2 text-[11px] text-[#8C715B]">
+                          <span className="font-serif text-lg font-semibold text-[#A56572]">
+                            0{index + 1}
+                          </span>
+                          <ReadingTimeBadge article={art} size="xs" />
+                        </div>
+                        <h3 className="font-serif text-lg font-semibold text-[#34312F] group-hover:text-[#A56572] transition-colors leading-snug line-clamp-2">
+                          {art.title}
+                        </h3>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 text-xs text-[#7B736C]">
+                        <span className="capitalize">
+                          {(art.subcategorySlug || art.categorySlug).replace(/-/g, ' ')}
+                        </span>
+                        {reads > 0 && (
+                          <span className="tabular-nums text-[11px]">{reads.toLocaleString()} reads</span>
+                        )}
+                      </div>
+                    </Link>
+                  );
+                })}
+              </ScrollReveal>
+            </div>
+          )}
+
+          {/* Editor's Picks (strictly scoped to the active category) */}
+          {activeTrendingGroup && editorsPicks.length > 0 && (
             <div className="pt-10 border-t border-[#EAE1D6]">
               <ScrollReveal className="flex items-end justify-between gap-4 mb-7">
                 <div>
@@ -583,18 +667,23 @@ export function BlogPage() {
                     Handpicked by Our Editors
                   </p>
                   <h2 className="font-serif text-2xl sm:text-3xl font-semibold text-[#34312F]">
-                    Editor&apos;s Picks
+                    {activeTrendingGroup.name} Editor&apos;s Picks
                   </h2>
                 </div>
-                <a
-                  href="#blog-results"
-                  className="text-xs font-medium text-[#A56572] hover:text-[#34312F] inline-flex items-center gap-1"
+                <button
+                  type="button"
+                  onClick={() => handleSelectCategory(activeTrendingGroup.slug)}
+                  className="text-xs font-medium text-[#A56572] hover:text-[#34312F] inline-flex items-center gap-1 cursor-pointer"
                 >
-                  <span>Browse All Stories</span>
+                  <span>Browse {activeTrendingGroup.name}</span>
                   <ArrowRight className="w-3.5 h-3.5" />
-                </a>
+                </button>
               </ScrollReveal>
-              <ScrollReveal stagger className="grid grid-cols-1 md:grid-cols-3 gap-7">
+              <ScrollReveal
+                key={`ed-grid-${activeTrendingGroup.slug}`}
+                stagger
+                className="grid grid-cols-1 md:grid-cols-3 gap-7"
+              >
                 {editorsPicks.map((art) => (
                   <ArticleCard key={`ed-${art.id}`} article={art} />
                 ))}
@@ -607,8 +696,10 @@ export function BlogPage() {
       <AdSlot
         placement="blog-home-mid"
         subcategoryKey={
-          selectedCategory !== 'all' && selectedSubcategory !== 'all'
-            ? `${selectedCategory}/${selectedSubcategory}`
+          selectedCategory !== 'all'
+            ? selectedSubcategory !== 'all'
+              ? `${selectedCategory}/${selectedSubcategory}`
+              : selectedCategory
             : undefined
         }
         containerClassName="max-w-6xl mx-auto px-5 sm:px-8 pt-10"

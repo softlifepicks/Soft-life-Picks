@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { ArrowUpRight } from 'lucide-react';
 import { useAds } from '../../context/AdContext';
@@ -19,6 +19,7 @@ interface AdCreativePreviewProps {
   relAttribute?: string;
   onClick?: () => void;
   interactive?: boolean;
+  preferVertical?: boolean;
   className?: string;
 }
 
@@ -56,13 +57,14 @@ export function AdCreativeRenderer({
   relAttribute = 'nofollow sponsored',
   onClick,
   interactive = true,
+  preferVertical = false,
   className = '',
 }: AdCreativePreviewProps) {
   const format: AdFormat = formatOverride || campaign.format || 'banner';
   const badge = (campaign.badgeLabel || defaultBadgeLabel || 'Sponsored').trim();
   const href = safeHref(campaign.destinationUrl);
   const internal = isInternalPath(href);
-  const imageUrl = campaign.desktopImageUrl || campaign.mobileImageUrl
+  const rawImageUrl = campaign.desktopImageUrl || campaign.mobileImageUrl
     ? getCampaignCreativeUrl(
         {
           desktopImageUrl: campaign.desktopImageUrl || '',
@@ -71,10 +73,19 @@ export function AdCreativeRenderer({
         device
       )
     : '';
+  const [failedImageUrl, setFailedImageUrl] = useState<string | null>(null);
+  const imageUrl = rawImageUrl && failedImageUrl !== rawImageUrl ? rawImageUrl : '';
   const alt = (campaign.imageAlt || campaign.headline || campaign.advertiserName || 'Sponsored advertisement').trim();
   const headline = (campaign.headline || '').trim();
   const description = (campaign.description || '').trim();
   const ctaText = (campaign.ctaText || 'Learn More').trim();
+  const handleImageError = () => {
+    if (rawImageUrl) setFailedImageUrl(rawImageUrl);
+  };
+
+  if (!imageUrl && !headline && !description) {
+    return null;
+  }
 
   const shouldOpenNewTab = openInNewTab || isRunningInIframe();
   const normalizedRel = relAttribute === 'sponsored'
@@ -129,25 +140,37 @@ export function AdCreativeRenderer({
           )}
         </div>
         {renderLinkWrapper(
-          imageUrl && !headline ? (
+          imageUrl && !headline && !description ? (
             <img
               src={imageUrl}
               alt={alt}
               loading="lazy"
               decoding="async"
+              fetchPriority="low"
               referrerPolicy="no-referrer"
+              onError={handleImageError}
               className="w-full h-auto max-h-[240px] object-cover block"
             />
           ) : (
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-4 sm:gap-6 p-4 sm:p-5">
+            <div
+              className={`flex flex-col ${
+                preferVertical ? 'items-stretch gap-3 p-4' : 'sm:flex-row items-stretch sm:items-center gap-4 sm:gap-6 p-4 sm:p-5'
+              }`}
+            >
               {imageUrl && (
-                <div className="sm:w-52 shrink-0 rounded-xl overflow-hidden bg-[#F2EAE2] aspect-[16/7] sm:aspect-[16/9]">
+                <div
+                  className={`${
+                    preferVertical ? 'w-full aspect-[16/10]' : 'sm:w-52 shrink-0 aspect-[16/7] sm:aspect-[16/9]'
+                  } rounded-xl overflow-hidden bg-[#F2EAE2]`}
+                >
                   <img
                     src={imageUrl}
                     alt={alt}
                     loading="lazy"
                     decoding="async"
+                    fetchPriority="low"
                     referrerPolicy="no-referrer"
+                    onError={handleImageError}
                     className="w-full h-full object-cover"
                   />
                 </div>
@@ -164,7 +187,11 @@ export function AdCreativeRenderer({
                   </p>
                 )}
               </div>
-              <span className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-[#34312F] group-hover:bg-[#A56572] text-white text-xs font-medium transition-colors whitespace-nowrap shrink-0 self-start sm:self-center">
+              <span
+                className={`inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-[#34312F] group-hover:bg-[#A56572] text-white text-xs font-medium transition-colors whitespace-nowrap shrink-0 self-start ${
+                  preferVertical ? '' : 'sm:self-center'
+                }`}
+              >
                 <span>{ctaText}</span>
                 <ArrowUpRight className="w-3.5 h-3.5" />
               </span>
@@ -190,18 +217,24 @@ export function AdCreativeRenderer({
         {renderLinkWrapper(
           <div className="flex flex-col">
             {imageUrl && (
-              <div className="w-full aspect-[4/5] bg-[#F2EAE2] overflow-hidden">
+              <div
+                className={`w-full ${
+                  device === 'desktop' ? 'aspect-[4/5]' : 'aspect-[16/10]'
+                } bg-[#F2EAE2] overflow-hidden`}
+              >
                 <img
                   src={imageUrl}
                   alt={alt}
                   loading="lazy"
                   decoding="async"
+                  fetchPriority="low"
                   referrerPolicy="no-referrer"
+                  onError={handleImageError}
                   className="w-full h-full object-cover matte-img-zoom"
                 />
               </div>
             )}
-            {(headline || description) && (
+            {(headline || description || !imageUrl) && (
               <div className="p-4 space-y-2">
                 {headline && (
                   <p className="font-serif text-lg font-semibold text-[#34312F] leading-snug group-hover:text-[#A56572] transition-colors">
@@ -238,25 +271,37 @@ export function AdCreativeRenderer({
           )}
         </div>
         {renderLinkWrapper(
-          imageUrl && !headline ? (
+          imageUrl && !headline && !description ? (
             <img
               src={imageUrl}
               alt={alt}
               loading="lazy"
               decoding="async"
+              fetchPriority="low"
               referrerPolicy="no-referrer"
+              onError={handleImageError}
               className="w-full h-auto max-h-[280px] object-cover block"
             />
           ) : (
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-4 p-4 sm:p-5">
+            <div
+              className={`flex flex-col ${
+                preferVertical ? 'items-stretch gap-3 p-4' : 'sm:flex-row items-stretch sm:items-center gap-4 p-4 sm:p-5'
+              }`}
+            >
               {imageUrl && (
-                <div className="sm:w-44 shrink-0 aspect-[16/10] rounded-xl overflow-hidden bg-[#F2EAE2]">
+                <div
+                  className={`${
+                    preferVertical ? 'w-full' : 'sm:w-44 shrink-0'
+                  } aspect-[16/10] rounded-xl overflow-hidden bg-[#F2EAE2]`}
+                >
                   <img
                     src={imageUrl}
                     alt={alt}
                     loading="lazy"
                     decoding="async"
+                    fetchPriority="low"
                     referrerPolicy="no-referrer"
+                    onError={handleImageError}
                     className="w-full h-full object-cover matte-img-zoom"
                   />
                 </div>
@@ -305,12 +350,14 @@ export function AdCreativeRenderer({
                   alt={alt}
                   loading="lazy"
                   decoding="async"
+                  fetchPriority="low"
                   referrerPolicy="no-referrer"
+                  onError={handleImageError}
                   className="w-full h-full object-cover matte-img-zoom"
                 />
               </div>
             )}
-            {(headline || description) && (
+            {(headline || description || !imageUrl) && (
               <div className="p-5 space-y-2 text-center">
                 {headline && (
                   <p className="font-serif text-xl font-semibold text-[#34312F] leading-snug group-hover:text-[#A56572] transition-colors">
@@ -347,28 +394,56 @@ export function AdCreativeRenderer({
         )}
       </div>
       {renderLinkWrapper(
-        <div className="grid grid-cols-1 md:grid-cols-12 items-center">
+        <div className={`grid grid-cols-1 ${preferVertical ? '' : 'md:grid-cols-12'} items-center`}>
           {imageUrl && (
-            <div className={`${headline || description ? 'md:col-span-5' : 'md:col-span-12'} aspect-[16/10] ${!(headline || description) ? 'md:aspect-[3/1]' : 'md:h-full'} bg-[#F2EAE2] overflow-hidden`}>
+            <div
+              className={`${
+                preferVertical
+                  ? ''
+                  : headline || description
+                  ? 'md:col-span-5'
+                  : 'md:col-span-12'
+              } aspect-[16/10] ${
+                preferVertical
+                  ? ''
+                  : !(headline || description)
+                  ? format === 'native'
+                    ? 'md:aspect-[16/6]'
+                    : 'md:aspect-[3/1]'
+                  : 'md:aspect-auto md:min-h-[220px] md:h-full'
+              } bg-[#F2EAE2] overflow-hidden`}
+            >
               <img
                 src={imageUrl}
                 alt={alt}
                 loading="lazy"
                 decoding="async"
+                fetchPriority="low"
                 referrerPolicy="no-referrer"
+                onError={handleImageError}
                 className="w-full h-full object-cover matte-img-zoom"
               />
             </div>
           )}
           {(headline || description || !imageUrl) && (
-            <div className={`${imageUrl ? 'md:col-span-7' : 'md:col-span-12'} p-6 sm:p-8 space-y-3`}>
+            <div
+              className={`${
+                preferVertical
+                  ? 'p-5 space-y-2.5'
+                  : `${imageUrl ? 'md:col-span-7' : 'md:col-span-12'} p-6 sm:p-8 space-y-3`
+              }`}
+            >
               {campaign.advertiserName && (
                 <p className="text-[11px] uppercase tracking-[0.18em] font-medium text-[#A56572]">
                   {campaign.advertiserName}
                 </p>
               )}
               {headline && (
-                <p className="font-serif text-2xl sm:text-3xl font-semibold text-[#34312F] leading-tight group-hover:text-[#A56572] transition-colors">
+                <p
+                  className={`font-serif ${
+                    preferVertical ? 'text-xl' : 'text-2xl sm:text-3xl'
+                  } font-semibold text-[#34312F] leading-tight group-hover:text-[#A56572] transition-colors`}
+                >
                   {headline}
                 </p>
               )}
@@ -405,9 +480,10 @@ export function AdSlot({
   className = '',
   containerClassName = '',
 }: AdSlotProps) {
-  const { pickCampaign, recordImpression, recordClick, device, settings, campaigns } = useAds();
+  const { pickCampaign, recordRender, recordImpression, recordClick, device, settings, campaigns } = useAds();
   const location = useLocation();
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const renderRecordedRef = useRef<string | null>(null);
   const impressionRecordedRef = useRef<string | null>(null);
 
   const resolvedSlotKey = slotId || placement;
@@ -419,7 +495,16 @@ export function AdSlot({
     [placement, resolvedSlotKey, pageKey, subcategoryKey, pickCampaign, campaigns, settings, device]
   );
 
-  // Valid impression tracking: requires >=50% visibility for at least 1 second
+  // Track rendered ad slot for true viewability rate (viewable / rendered)
+  useEffect(() => {
+    if (!campaign) return;
+    const key = `${campaign.id}:${placement}:${pageKey}`;
+    if (renderRecordedRef.current === key) return;
+    renderRecordedRef.current = key;
+    recordRender(campaign.id, placement);
+  }, [campaign, placement, pageKey, recordRender]);
+
+  // Valid impression tracking: requires >=25% visibility for at least 750ms
   useEffect(() => {
     if (!campaign || !containerRef.current) return;
     const key = `${campaign.id}:${placement}:${pageKey}`;
@@ -463,6 +548,10 @@ export function AdSlot({
 
   if (!campaign) return null;
 
+  const preferVertical =
+    device === 'desktop' &&
+    (placement === 'blog-article-sidebar' || placement === 'product-details-sidebar');
+
   const content = (
     <div
       ref={containerRef}
@@ -476,6 +565,7 @@ export function AdSlot({
         defaultBadgeLabel={settings.defaultBadgeLabel}
         openInNewTab={settings.openLinksInNewTab}
         relAttribute={settings.relAttribute}
+        preferVertical={preferVertical}
         onClick={() => recordClick(campaign.id, placement)}
       />
     </div>

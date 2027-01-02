@@ -97,7 +97,7 @@ export const ProductCard = memo(function ProductCard({ product }: { product: Pro
         </div>
       </div>
 
-      <div className="p-4 sm:p-5 lg:p-6 flex-1 flex flex-col">
+      <div className="p-4 sm:p-5 flex-1 flex flex-col">
         <div className="flex items-center justify-between gap-2 text-[11px] sm:text-xs text-[#7B736C] mb-1.5 sm:mb-2">
           <Link
             to={`/${product.categorySlug}`}
@@ -145,14 +145,14 @@ export const ProductCard = memo(function ProductCard({ product }: { product: Pro
           {product.description}
         </p>
 
-        <div className="pt-3.5 sm:pt-4 border-t border-[#F3ECE6] flex flex-wrap items-center justify-between gap-2.5">
+        <div className="pt-3.5 sm:pt-4 border-t border-[#F3ECE6] flex items-center justify-between gap-2 flex-nowrap">
           <Link
             to={reviewPath}
             onClick={() => trackRecentlyViewedProduct(product)}
-            className="group/link inline-flex items-center gap-1.5 min-h-[38px] text-sm font-medium text-[#34312F] hover:text-[#A56572] transition-colors whitespace-nowrap"
+            className="group/link inline-flex items-center gap-1 min-h-[36px] text-[13px] font-medium text-[#34312F] hover:text-[#A56572] transition-colors whitespace-nowrap shrink-0"
           >
             <span>Read Review</span>
-            <ArrowRight className="w-4 h-4 transition-transform duration-200 group-hover/link:translate-x-0.5" />
+            <ArrowRight className="w-3.5 h-3.5 shrink-0 transition-transform duration-200 group-hover/link:translate-x-0.5" />
           </Link>
           {storeUrl && (
             <a
@@ -168,7 +168,7 @@ export const ProductCard = memo(function ProductCard({ product }: { product: Pro
                   source: 'product-card-store',
                 })
               }
-              className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-1.5 rounded-full bg-[#F4E8E5] hover:bg-[#A56572] text-[#7D4652] hover:text-white text-xs font-medium transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-1 min-h-[34px] px-2.5 py-1.5 rounded-full bg-[#F4E8E5] hover:bg-[#A56572] text-[#7D4652] hover:text-white text-[11px] font-medium transition-colors whitespace-nowrap shrink-0"
             >
               <Store className="w-3.5 h-3.5 shrink-0" />
               <span>Visit Store</span>

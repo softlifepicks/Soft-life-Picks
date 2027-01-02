@@ -3,6 +3,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { ArrowUpRight } from 'lucide-react';
 import { useAds } from '../../context/AdContext';
 import { getCampaignCreativeUrl } from '../../lib/adService';
+import { buildResponsiveImageAttrs } from '../../lib/responsiveImages';
 import type {
   AdCampaign,
   AdDeviceTargeting,
@@ -141,16 +142,23 @@ export function AdCreativeRenderer({
         </div>
         {renderLinkWrapper(
           imageUrl && !headline && !description ? (
-            <img
-              src={imageUrl}
-              alt={alt}
-              loading="lazy"
-              decoding="async"
-              fetchPriority="low"
-              referrerPolicy="no-referrer"
-              onError={handleImageError}
-              className="w-full h-auto max-h-[240px] object-cover block"
-            />
+            (() => {
+              const imgAttrs = buildResponsiveImageAttrs(imageUrl, '(max-width: 640px) 100vw, 1152px');
+              return (
+                <img
+                  src={imgAttrs.src}
+                  srcSet={imgAttrs.srcSet}
+                  sizes={imgAttrs.sizes}
+                  alt={alt}
+                  loading="lazy"
+                  decoding="async"
+                  fetchPriority="low"
+                  referrerPolicy="no-referrer"
+                  onError={handleImageError}
+                  className="w-full h-auto max-h-[240px] object-cover block"
+                />
+              );
+            })()
           ) : (
             <div
               className={`flex flex-col ${
@@ -163,16 +171,26 @@ export function AdCreativeRenderer({
                     preferVertical ? 'w-full aspect-[16/10]' : 'sm:w-52 shrink-0 aspect-[16/7] sm:aspect-[16/9]'
                   } rounded-xl overflow-hidden bg-[#F2EAE2]`}
                 >
-                  <img
-                    src={imageUrl}
-                    alt={alt}
-                    loading="lazy"
-                    decoding="async"
-                    fetchPriority="low"
-                    referrerPolicy="no-referrer"
-                    onError={handleImageError}
-                    className="w-full h-full object-cover"
-                  />
+                  {(() => {
+                    const imgAttrs = buildResponsiveImageAttrs(
+                      imageUrl,
+                      preferVertical ? '(max-width: 640px) 100vw, 340px' : '(max-width: 640px) 100vw, 208px'
+                    );
+                    return (
+                      <img
+                        src={imgAttrs.src}
+                        srcSet={imgAttrs.srcSet}
+                        sizes={imgAttrs.sizes}
+                        alt={alt}
+                        loading="lazy"
+                        decoding="async"
+                        fetchPriority="low"
+                        referrerPolicy="no-referrer"
+                        onError={handleImageError}
+                        className="w-full h-full object-cover"
+                      />
+                    );
+                  })()}
                 </div>
               )}
               <div className="min-w-0 flex-1 space-y-1">
@@ -222,16 +240,23 @@ export function AdCreativeRenderer({
                   device === 'desktop' ? 'aspect-[4/5]' : 'aspect-[16/10]'
                 } bg-[#F2EAE2] overflow-hidden`}
               >
-                <img
-                  src={imageUrl}
-                  alt={alt}
-                  loading="lazy"
-                  decoding="async"
-                  fetchPriority="low"
-                  referrerPolicy="no-referrer"
-                  onError={handleImageError}
-                  className="w-full h-full object-cover matte-img-zoom"
-                />
+                {(() => {
+                  const imgAttrs = buildResponsiveImageAttrs(imageUrl, '(max-width: 1024px) 100vw, 340px');
+                  return (
+                    <img
+                      src={imgAttrs.src}
+                      srcSet={imgAttrs.srcSet}
+                      sizes={imgAttrs.sizes}
+                      alt={alt}
+                      loading="lazy"
+                      decoding="async"
+                      fetchPriority="low"
+                      referrerPolicy="no-referrer"
+                      onError={handleImageError}
+                      className="w-full h-full object-cover matte-img-zoom"
+                    />
+                  );
+                })()}
               </div>
             )}
             {(headline || description || !imageUrl) && (
@@ -272,16 +297,23 @@ export function AdCreativeRenderer({
         </div>
         {renderLinkWrapper(
           imageUrl && !headline && !description ? (
-            <img
-              src={imageUrl}
-              alt={alt}
-              loading="lazy"
-              decoding="async"
-              fetchPriority="low"
-              referrerPolicy="no-referrer"
-              onError={handleImageError}
-              className="w-full h-auto max-h-[280px] object-cover block"
-            />
+            (() => {
+              const imgAttrs = buildResponsiveImageAttrs(imageUrl, '(max-width: 640px) 100vw, 760px');
+              return (
+                <img
+                  src={imgAttrs.src}
+                  srcSet={imgAttrs.srcSet}
+                  sizes={imgAttrs.sizes}
+                  alt={alt}
+                  loading="lazy"
+                  decoding="async"
+                  fetchPriority="low"
+                  referrerPolicy="no-referrer"
+                  onError={handleImageError}
+                  className="w-full h-auto max-h-[280px] object-cover block"
+                />
+              );
+            })()
           ) : (
             <div
               className={`flex flex-col ${
@@ -294,16 +326,26 @@ export function AdCreativeRenderer({
                     preferVertical ? 'w-full' : 'sm:w-44 shrink-0'
                   } aspect-[16/10] rounded-xl overflow-hidden bg-[#F2EAE2]`}
                 >
-                  <img
-                    src={imageUrl}
-                    alt={alt}
-                    loading="lazy"
-                    decoding="async"
-                    fetchPriority="low"
-                    referrerPolicy="no-referrer"
-                    onError={handleImageError}
-                    className="w-full h-full object-cover matte-img-zoom"
-                  />
+                  {(() => {
+                    const imgAttrs = buildResponsiveImageAttrs(
+                      imageUrl,
+                      preferVertical ? '(max-width: 640px) 100vw, 340px' : '(max-width: 640px) 100vw, 176px'
+                    );
+                    return (
+                      <img
+                        src={imgAttrs.src}
+                        srcSet={imgAttrs.srcSet}
+                        sizes={imgAttrs.sizes}
+                        alt={alt}
+                        loading="lazy"
+                        decoding="async"
+                        fetchPriority="low"
+                        referrerPolicy="no-referrer"
+                        onError={handleImageError}
+                        className="w-full h-full object-cover matte-img-zoom"
+                      />
+                    );
+                  })()}
                 </div>
               )}
               <div className="min-w-0 flex-1 space-y-1.5">
@@ -345,16 +387,23 @@ export function AdCreativeRenderer({
           <div className="flex flex-col">
             {imageUrl && (
               <div className="w-full aspect-[6/5] bg-[#F2EAE2] overflow-hidden">
-                <img
-                  src={imageUrl}
-                  alt={alt}
-                  loading="lazy"
-                  decoding="async"
-                  fetchPriority="low"
-                  referrerPolicy="no-referrer"
-                  onError={handleImageError}
-                  className="w-full h-full object-cover matte-img-zoom"
-                />
+                {(() => {
+                  const imgAttrs = buildResponsiveImageAttrs(imageUrl, '(max-width: 640px) 100vw, 448px');
+                  return (
+                    <img
+                      src={imgAttrs.src}
+                      srcSet={imgAttrs.srcSet}
+                      sizes={imgAttrs.sizes}
+                      alt={alt}
+                      loading="lazy"
+                      decoding="async"
+                      fetchPriority="low"
+                      referrerPolicy="no-referrer"
+                      onError={handleImageError}
+                      className="w-full h-full object-cover matte-img-zoom"
+                    />
+                  );
+                })()}
               </div>
             )}
             {(headline || description || !imageUrl) && (
@@ -413,16 +462,30 @@ export function AdCreativeRenderer({
                   : 'md:aspect-auto md:min-h-[220px] md:h-full'
               } bg-[#F2EAE2] overflow-hidden`}
             >
-              <img
-                src={imageUrl}
-                alt={alt}
-                loading="lazy"
-                decoding="async"
-                fetchPriority="low"
-                referrerPolicy="no-referrer"
-                onError={handleImageError}
-                className="w-full h-full object-cover matte-img-zoom"
-              />
+              {(() => {
+                const imgAttrs = buildResponsiveImageAttrs(
+                  imageUrl,
+                  preferVertical
+                    ? '(max-width: 640px) 100vw, 380px'
+                    : headline || description
+                      ? '(max-width: 768px) 100vw, 480px'
+                      : '(max-width: 768px) 100vw, 1152px'
+                );
+                return (
+                  <img
+                    src={imgAttrs.src}
+                    srcSet={imgAttrs.srcSet}
+                    sizes={imgAttrs.sizes}
+                    alt={alt}
+                    loading="lazy"
+                    decoding="async"
+                    fetchPriority="low"
+                    referrerPolicy="no-referrer"
+                    onError={handleImageError}
+                    className="w-full h-full object-cover matte-img-zoom"
+                  />
+                );
+              })()}
             </div>
           )}
           {(headline || description || !imageUrl) && (

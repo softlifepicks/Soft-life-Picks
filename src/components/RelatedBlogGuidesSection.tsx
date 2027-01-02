@@ -177,7 +177,7 @@ export function RelatedBlogGuidesSection({
   return (
     <section
       aria-labelledby="related-blog-guides-heading"
-      className="max-w-6xl mx-auto px-5 sm:px-8 pt-8 pb-4"
+      className="cv-auto max-w-6xl mx-auto px-5 sm:px-8 pt-8 pb-4"
     >
       <div className="rounded-3xl bg-[#F8F4F0] border border-[#E7DFD7] p-6 sm:p-10">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">

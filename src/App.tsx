@@ -62,11 +62,14 @@ const LandingPageView = lazy(() =>
 function RouteLoadingFallback() {
   return (
     <div
-      className="min-h-screen bg-[#FCF9F4] flex items-center justify-center"
+      className="min-h-screen bg-[#FCF9F4] flex flex-col items-center justify-center gap-3"
       role="status"
       aria-label="Loading page"
     >
-      <div className="w-7 h-7 rounded-full border-2 border-[#E8DDD4] border-t-[#A56572] animate-spin" />
+      <span className="font-serif text-xl font-semibold text-[#34312F] tracking-tight">
+        SoftLife<span className="italic text-[#A56572]">Picks</span>
+      </span>
+      <div className="w-6 h-6 rounded-full border-2 border-[#E8DDD4] border-t-[#A56572] animate-spin" />
     </div>
   );
 }

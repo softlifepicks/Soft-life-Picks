@@ -3,6 +3,7 @@ import { ArrowRight, ChevronDown, ExternalLink, Quote, Sparkles } from 'lucide-r
 import { trackAffiliateClick } from '../../lib/cmsService';
 import { sanitizeLandingUrl } from '../../lib/landingPageService';
 import { sanitizeEditorialHtml } from '../../lib/sanitizeHtml';
+import { buildResponsiveImageAttrs } from '../../lib/responsiveImages';
 import {
   emitLandingCtaGtagEvent,
   formatAttributedClickSource,
@@ -19,6 +20,38 @@ import type {
   LandingPageBlock,
 } from '../../types/landingPage';
 import { DEFAULT_LANDING_DISCLOSURE } from '../../types/landingPage';
+
+function ResponsiveLandingImg({
+  src,
+  alt,
+  sizes,
+  className,
+  loading,
+  decoding,
+  fetchPriority,
+}: {
+  src: string;
+  alt: string;
+  sizes: string;
+  className?: string;
+  loading?: 'lazy' | 'eager';
+  decoding?: 'sync' | 'async';
+  fetchPriority?: 'high' | 'low' | 'auto';
+}) {
+  const attrs = buildResponsiveImageAttrs(src, sizes);
+  return (
+    <img
+      src={attrs.src}
+      srcSet={attrs.srcSet}
+      sizes={attrs.sizes}
+      alt={alt}
+      loading={loading}
+      decoding={decoding}
+      fetchPriority={fetchPriority}
+      className={className}
+    />
+  );
+}
 
 interface LandingPageRendererProps {
   page: LandingPage;
@@ -275,9 +308,10 @@ export function LandingPageRenderer({
             >
               {hasImage && (
                 <>
-                  <img
+                  <ResponsiveLandingImg
                     src={imgSrc}
                     alt={block.imageAlt || block.headline}
+                    sizes="100vw"
                     {...primaryImgProps}
                     className="absolute inset-0 w-full h-full object-cover"
                   />
@@ -391,9 +425,10 @@ export function LandingPageRenderer({
                 </div>
                 {hasImage && (
                   <div className={`mt-10 overflow-hidden ${cardRadius} border`} style={{ borderColor: `${theme.textColor}14` }}>
-                    <img
+                    <ResponsiveLandingImg
                       src={imgSrc}
                       alt={block.imageAlt || block.headline}
+                      sizes="(max-width: 1024px) 100vw, 1152px"
                       {...primaryImgProps}
                       className="w-full max-h-[520px] object-cover"
                     />
@@ -475,9 +510,10 @@ export function LandingPageRenderer({
                   className={`overflow-hidden ${cardRadius} border shadow-sm`}
                   style={{ borderColor: `${theme.textColor}14`, backgroundColor: theme.surfaceColor }}
                 >
-                  <img
+                  <ResponsiveLandingImg
                     src={imgSrc}
                     alt={block.imageAlt || block.headline}
+                    sizes="(max-width: 768px) 100vw, 50vw"
                     {...primaryImgProps}
                     className="w-full aspect-[4/3] object-cover"
                   />
@@ -523,9 +559,10 @@ export function LandingPageRenderer({
                   className={`mt-6 overflow-hidden ${cardRadius} border`}
                   style={{ borderColor: `${theme.textColor}14` }}
                 >
-                  <img
+                  <ResponsiveLandingImg
                     src={textImgSrc}
                     alt={block.imageAlt || block.heading || page.title}
+                    sizes="(max-width: 768px) 100vw, 768px"
                     {...primaryImgProps}
                     className="w-full max-h-[480px] object-cover"
                   />
@@ -579,9 +616,10 @@ export function LandingPageRenderer({
         if (!src) return null;
         const { href, isExternal } = resolveButtonHref(block.linkUrl);
         const imgEl = (
-          <img
+          <ResponsiveLandingImg
             src={src}
             alt={block.imageAlt || block.caption || page.title}
+            sizes={block.width === 'full' ? '100vw' : '(max-width: 1024px) 100vw, 1152px'}
             {...primaryImgProps}
             className={`w-full object-cover ${
               block.width === 'full' ? 'max-h-[600px]' : `max-h-[540px] ${cardRadius}`
@@ -707,9 +745,10 @@ export function LandingPageRenderer({
                       >
                         {imgSrc && (
                           <div className="relative aspect-[4/3] overflow-hidden bg-black/5">
-                            <img
+                            <ResponsiveLandingImg
                               src={imgSrc}
                               alt={item.imageAlt || item.title}
+                              sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
                               loading="lazy"
                               decoding="async"
                               className="w-full h-full object-cover"
@@ -823,9 +862,10 @@ export function LandingPageRenderer({
                     >
                       {featureImg && (
                         <div className="aspect-[16/10] w-full overflow-hidden bg-black/5">
-                          <img
+                          <ResponsiveLandingImg
                             src={featureImg}
                             alt={item.imageAlt || item.title}
+                            sizes="(max-width: 640px) 100vw, 33vw"
                             loading="lazy"
                             decoding="async"
                             className="w-full h-full object-cover"
@@ -885,9 +925,10 @@ export function LandingPageRenderer({
                 </blockquote>
                 <div className="mt-6 flex items-center justify-center gap-3">
                   {avatar && (
-                    <img
+                    <ResponsiveLandingImg
                       src={avatar}
                       alt={block.author}
+                      sizes="40px"
                       loading="lazy"
                       decoding="async"
                       className="w-10 h-10 rounded-full object-cover"
@@ -995,9 +1036,10 @@ export function LandingPageRenderer({
                   }}
                 >
                   <div className={`overflow-hidden ${innerImgRadius} bg-black/5`}>
-                    <img
+                    <ResponsiveLandingImg
                       src={ctaImg}
                       alt={block.imageAlt || block.heading}
+                      sizes="(max-width: 1024px) 100vw, 1152px"
                       {...primaryImgProps}
                       className="w-full aspect-[16/9] sm:aspect-[16/10] max-h-[520px] object-cover"
                     />
@@ -1055,9 +1097,10 @@ export function LandingPageRenderer({
               >
                 {isBgImage && (
                   <>
-                    <img
+                    <ResponsiveLandingImg
                       src={ctaImg}
                       alt={block.imageAlt || block.heading}
+                      sizes="(max-width: 1024px) 100vw, 1152px"
                       {...primaryImgProps}
                       className="absolute inset-0 w-full h-full object-cover"
                     />

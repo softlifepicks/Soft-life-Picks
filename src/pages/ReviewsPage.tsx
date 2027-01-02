@@ -605,6 +605,33 @@ export function ReviewsPage() {
           className="mb-8"
         />
 
+        {topCategories.length > 0 && (
+          <div className="mb-7 pb-4 border-b border-[#EAE1D8] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <CategoryFilterPills
+              categories={topCategories}
+              selectedCategory={selectedCategory}
+              selectedSubcategory={selectedSubcategory}
+              totalCount={searchMatchedArticles.length}
+              categoryCounts={categoryCounts}
+              allLabel="All"
+              ariaLabel="Quick filter reviews by category"
+              compact
+              singleRow
+              onSelectCategory={handleSelectCategory}
+            />
+            {selectedCategory !== 'all' && selectedSubcategory !== 'all' && (
+              <button
+                type="button"
+                onClick={() => handleSelectSubcategoryForCategory(selectedCategory, 'all')}
+                className="inline-flex items-center gap-1 self-start sm:self-center text-xs font-medium text-[#A56572] hover:text-[#7D4652] whitespace-nowrap cursor-pointer"
+              >
+                <span>All {topCategories.find((c) => c.slug === selectedCategory)?.name || 'category'}</span>
+                <X className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        )}
+
         {paginated.length > 0 ? (
           <>
             <div

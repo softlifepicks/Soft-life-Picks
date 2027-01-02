@@ -20,6 +20,7 @@ import { SoftLifeQuizFinder } from '../components/SoftLifeQuizFinder';
 export function HomePage() {
   const { categories, products, articles, articleStats, globalSettings, homepageSettings } =
     useSiteData();
+  const [selectedFeaturedCategory, setSelectedFeaturedCategory] = useState<string>('all');
   const [selectedReviewCategory, setSelectedReviewCategory] = useState<string>('all');
 
   useEffect(() => {
@@ -85,8 +86,8 @@ export function HomePage() {
         .slice(0, 6),
     [categories]
   );
-  const featuredProducts = useMemo(
-    () => products.filter((p) => p.featured || bestPickProductIds.has(p.id)).slice(0, 4),
+  const allFeaturedProducts = useMemo(
+    () => products.filter((p) => p.featured || bestPickProductIds.has(p.id)),
     [products, bestPickProductIds]
   );
   const reviewArticles = useMemo(
@@ -97,16 +98,43 @@ export function HomePage() {
     () => articles.filter((a) => !isProductReviewArticle(a)),
     [articles]
   );
+  const allBestPickStandaloneArticles = useMemo(
+    () =>
+      reviewArticles.filter(
+        (a) =>
+          (a.pinned || a.featured || a.bestPick) &&
+          (!a.productId || !allFeaturedProducts.some((p) => p.id === a.productId))
+      ),
+    [reviewArticles, allFeaturedProducts]
+  );
+  const featuredCategoryCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const p of allFeaturedProducts) {
+      map.set(p.categorySlug, (map.get(p.categorySlug) || 0) + 1);
+    }
+    for (const a of allBestPickStandaloneArticles) {
+      map.set(a.categorySlug, (map.get(a.categorySlug) || 0) + 1);
+    }
+    return map;
+  }, [allFeaturedProducts, allBestPickStandaloneArticles]);
+  const totalFeaturedCount = allFeaturedProducts.length + allBestPickStandaloneArticles.length;
+  const featuredProducts = useMemo(
+    () =>
+      allFeaturedProducts
+        .filter((p) =>
+          selectedFeaturedCategory === 'all' ? true : p.categorySlug === selectedFeaturedCategory
+        )
+        .slice(0, 4),
+    [allFeaturedProducts, selectedFeaturedCategory]
+  );
   const bestPickStandaloneArticles = useMemo(
     () =>
-      reviewArticles
-        .filter(
-          (a) =>
-            (a.pinned || a.featured || a.bestPick) &&
-            (!a.productId || !featuredProducts.some((p) => p.id === a.productId))
+      allBestPickStandaloneArticles
+        .filter((a) =>
+          selectedFeaturedCategory === 'all' ? true : a.categorySlug === selectedFeaturedCategory
         )
         .slice(0, Math.max(0, 4 - featuredProducts.length)),
-    [reviewArticles, featuredProducts]
+    [allBestPickStandaloneArticles, selectedFeaturedCategory, featuredProducts.length]
   );
 
   const editorsFavorites = useMemo(
@@ -196,6 +224,7 @@ export function HomePage() {
                     src={homepageSettings.heroImage}
                     alt={homepageSettings.heroImageAlt}
                     eager
+                    fetchPriority="high"
                     width={1200}
                     height={670}
                     sizes="(max-width: 1024px) 100vw, 560px"
@@ -215,10 +244,9 @@ export function HomePage() {
       />
 
       {/* Featured Picks */}
-      {homepageSettings.showFeaturedPicks &&
-        (featuredProducts.length > 0 || bestPickStandaloneArticles.length > 0) && (
+      {homepageSettings.showFeaturedPicks && totalFeaturedCount > 0 && (
           <section id="featured-picks" className="max-w-6xl mx-auto px-5 sm:px-8 py-16 sm:py-20">
-            <ScrollReveal className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-10">
+            <ScrollReveal className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
               <div>
                 <p className="text-xs uppercase tracking-widest text-[#A56572] font-medium mb-2">
                   Tried &amp; Trusted
@@ -228,22 +256,69 @@ export function HomePage() {
                 </h2>
               </div>
               <Link
-                to="/reviews"
+                to={
+                  selectedFeaturedCategory === 'all'
+                    ? '/reviews'
+                    : `/reviews?category=${selectedFeaturedCategory}`
+                }
                 className="group inline-flex items-center gap-1.5 text-sm font-medium text-[#34312F] hover:text-[#A56572] transition-colors whitespace-nowrap"
               >
-                <span>Browse All Reviews</span>
+                <span>
+                  {selectedFeaturedCategory === 'all'
+                    ? 'Browse All Reviews'
+                    : `Browse ${
+                        topCategories.find((c) => c.slug === selectedFeaturedCategory)?.name || ''
+                      } Reviews`}
+                </span>
                 <ArrowRight className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-0.5" />
               </Link>
             </ScrollReveal>
 
-            <ScrollReveal stagger className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-              {featuredProducts.map((product) => (
-                <ProductCard key={product.id} product={product} />
-              ))}
-              {bestPickStandaloneArticles.map((article) => (
-                <ArticleCard key={`best-${article.id}`} article={article} />
-              ))}
-            </ScrollReveal>
+            {topCategories.length > 0 && (
+              <div className="mb-8">
+                <CategoryFilterPills
+                  categories={topCategories}
+                  selectedCategory={selectedFeaturedCategory}
+                  totalCount={totalFeaturedCount}
+                  categoryCounts={featuredCategoryCounts}
+                  allLabel="All"
+                  ariaLabel="Filter featured picks by category"
+                  compact
+                  singleRow
+                  onSelectCategory={setSelectedFeaturedCategory}
+                />
+              </div>
+            )}
+
+            {featuredProducts.length > 0 || bestPickStandaloneArticles.length > 0 ? (
+              <div
+                key={selectedFeaturedCategory}
+                className="panel-transition grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6"
+              >
+                {featuredProducts.map((product) => (
+                  <ProductCard key={product.id} product={product} />
+                ))}
+                {bestPickStandaloneArticles.map((article) => (
+                  <ArticleCard key={`best-${article.id}`} article={article} />
+                ))}
+              </div>
+            ) : (
+              <div className="panel-transition bg-[#F8F4F0] border border-[#E7DFD7] rounded-3xl p-10 text-center">
+                <p className="text-sm text-[#5E5751] mb-4">
+                  No featured picks in{' '}
+                  {topCategories.find((c) => c.slug === selectedFeaturedCategory)?.name ||
+                    'this category'}{' '}
+                  yet.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setSelectedFeaturedCategory('all')}
+                  className="px-5 py-2 bg-[#A56572] hover:bg-[#925562] text-white text-xs font-medium rounded-full transition-colors cursor-pointer"
+                >
+                  Show All Featured Picks
+                </button>
+              </div>
+            )}
           </section>
         )}
 
@@ -349,6 +424,7 @@ export function HomePage() {
                     allLabel="All"
                     ariaLabel="Filter latest reviews by category"
                     compact
+                    singleRow
                     onSelectCategory={setSelectedReviewCategory}
                   />
                 </div>

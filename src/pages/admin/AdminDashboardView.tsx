@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertCircle,
@@ -39,10 +39,40 @@ import { isProductReviewArticle } from '../../lib/articleKind';
 import type { AdminSection } from './AdminShell';
 import { ConfirmDialog } from '../../components/admin/ConfirmDialog';
 import { ReadingTimeBadge } from '../../components/ReadingTimeBadge';
-import { DashboardOverviewCharts } from '../../components/admin/DashboardOverviewCharts';
-import { AffiliateAuditDashboardWidget } from '../../components/admin/AffiliateAuditDashboardWidget';
-import { SeoMetaHealthDashboardWidget } from '../../components/admin/SeoMetaHealthDashboardWidget';
-import { PerformanceMonitorDashboardWidget } from '../../components/admin/PerformanceMonitorDashboardWidget';
+const DashboardOverviewCharts = lazy(() =>
+  import('../../components/admin/DashboardOverviewCharts').then((m) => ({
+    default: m.DashboardOverviewCharts,
+  }))
+);
+const AffiliateAuditDashboardWidget = lazy(() =>
+  import('../../components/admin/AffiliateAuditDashboardWidget').then((m) => ({
+    default: m.AffiliateAuditDashboardWidget,
+  }))
+);
+const SeoMetaHealthDashboardWidget = lazy(() =>
+  import('../../components/admin/SeoMetaHealthDashboardWidget').then((m) => ({
+    default: m.SeoMetaHealthDashboardWidget,
+  }))
+);
+const PerformanceMonitorDashboardWidget = lazy(() =>
+  import('../../components/admin/PerformanceMonitorDashboardWidget').then((m) => ({
+    default: m.PerformanceMonitorDashboardWidget,
+  }))
+);
+
+function WidgetFallback({ heightClass = 'h-56' }: { heightClass?: string }) {
+  return (
+    <div
+      className={`${heightClass} bg-white border border-[#EAE1D8] rounded-xl animate-pulse flex items-center justify-center`}
+      role="status"
+      aria-label="Loading dashboard module"
+    >
+      <div className="w-5 h-5 rounded-full border-2 border-[#E8DDD4] border-t-[#A56572] animate-spin" />
+    </div>
+  );
+}
+
+const DASHBOARD_TAB_STORAGE_KEY = 'slp_admin_dashboard_tab_v1';
 
 interface AdminDashboardViewProps {
   articles: Article[];
@@ -159,6 +189,16 @@ export function AdminDashboardView({
   const [clearingLogs, setClearingLogs] = useState(false);
   const [confirmClearLogs, setConfirmClearLogs] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const canViewDiagnostics = role === 'super_admin' || role === 'editor';
+  const [activeTab, setActiveTab] = useState<'overview' | 'health'>(() => {
+    if (typeof window === 'undefined') return 'overview';
+    try {
+      const saved = window.sessionStorage.getItem(DASHBOARD_TAB_STORAGE_KEY);
+      return saved === 'health' ? 'health' : 'overview';
+    } catch {
+      return 'overview';
+    }
+  });
   const [affiliateAlertSummary, setAffiliateAlertSummary] = useState(() => {
     const store = loadLinkHealthStore();
     let broken = 0;
@@ -169,6 +209,16 @@ export function AdminDashboardView({
     });
     return { broken, warning };
   });
+
+  useEffect(() => {
+    try {
+      window.sessionStorage.setItem(DASHBOARD_TAB_STORAGE_KEY, activeTab);
+    } catch {
+      // ignore storage errors
+    }
+  }, [activeTab]);
+
+  const effectiveTab: 'overview' | 'health' = canViewDiagnostics ? activeTab : 'overview';
 
   const reviewArticles = useMemo(() => articles.filter(isProductReviewArticle), [articles]);
   const blogArticles = useMemo(() => articles.filter((a) => !isProductReviewArticle(a)), [articles]);
@@ -207,11 +257,15 @@ export function AdminDashboardView({
         title: `${affiliateAlertSummary.broken} broken affiliate ${affiliateAlertSummary.broken === 1 ? 'link' : 'links'} detected`,
         detail: 'Broken outbound URLs lose reader trust and affiliate commissions.',
         actionLabel: 'Inspect Audit',
-        onClick: () =>
-          document.getElementById('affiliate-audit-widget')?.scrollIntoView({
-            behavior: 'smooth',
-            block: 'start',
-          }),
+        onClick: () => {
+          setActiveTab('health');
+          window.setTimeout(() => {
+            document.getElementById('affiliate-audit-widget')?.scrollIntoView({
+              behavior: 'smooth',
+              block: 'start',
+            });
+          }, 120);
+        },
       });
     }
 
@@ -621,56 +675,108 @@ export function AdminDashboardView({
         )}
       </section>
 
-      {/* Dedicated Affiliate Link Health & Commission Audit Widget */}
-      {(role === 'super_admin' || role === 'editor') && (
-        <AffiliateAuditDashboardWidget
-          articles={articles}
-          products={products}
-          categories={categories}
-          affiliateLinks={affiliateLinks}
-          onEditArticle={onEditArticle}
-          onOpenFullHealth={onOpenAffiliateHealth}
-          onRefresh={onRefresh}
-          onHealthStoreUpdated={({ broken, warning }) =>
-            setAffiliateAlertSummary((prev) =>
-              prev.broken === broken && prev.warning === warning ? prev : { broken, warning }
-            )
-          }
-        />
+      {canViewDiagnostics && (
+        <div
+          role="tablist"
+          aria-label="Dashboard sections"
+          className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#F4EFEA] border border-[#E6DCD4]"
+        >
+          <button
+            role="tab"
+            aria-selected={effectiveTab === 'overview'}
+            type="button"
+            onClick={() => setActiveTab('overview')}
+            className={`px-4 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+              effectiveTab === 'overview'
+                ? 'bg-white text-[#34312F] shadow-xs'
+                : 'text-[#6B645E] hover:text-[#34312F]'
+            }`}
+          >
+            Overview
+          </button>
+          <button
+            role="tab"
+            aria-selected={effectiveTab === 'health'}
+            type="button"
+            onClick={() => setActiveTab('health')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+              effectiveTab === 'health'
+                ? 'bg-white text-[#34312F] shadow-xs'
+                : 'text-[#6B645E] hover:text-[#34312F]'
+            }`}
+          >
+            <span>System Health</span>
+            {affiliateAlertSummary.broken + missingMetaCount > 0 && (
+              <span
+                className={`inline-flex items-center justify-center min-w-[18px] h-[18px] px-1.5 rounded-full text-[10px] font-semibold tabular-nums ${
+                  affiliateAlertSummary.broken > 0
+                    ? 'bg-[#9E3535] text-white'
+                    : 'bg-[#A56572] text-white'
+                }`}
+              >
+                {affiliateAlertSummary.broken + missingMetaCount}
+              </span>
+            )}
+          </button>
+        </div>
       )}
 
-      {/* Dedicated On-Page SEO Meta Tag Health Checker Widget */}
-      {(role === 'super_admin' || role === 'editor') && (
-        <SeoMetaHealthDashboardWidget
-          articles={articles}
-          onEditArticle={onEditArticle}
-          onOpenSeoCenter={() => onNavigate('seo')}
-          onRefresh={onRefresh}
-        />
-      )}
+      {effectiveTab === 'health' && canViewDiagnostics ? (
+        <div className="space-y-6">
+          {/* Dedicated Affiliate Link Health & Commission Audit Widget */}
+          <Suspense fallback={<WidgetFallback heightClass="h-64" />}>
+            <AffiliateAuditDashboardWidget
+              articles={articles}
+              products={products}
+              categories={categories}
+              affiliateLinks={affiliateLinks}
+              onEditArticle={onEditArticle}
+              onOpenFullHealth={onOpenAffiliateHealth}
+              onRefresh={onRefresh}
+              onHealthStoreUpdated={({ broken, warning }) =>
+                setAffiliateAlertSummary((prev) =>
+                  prev.broken === broken && prev.warning === warning ? prev : { broken, warning }
+                )
+              }
+            />
+          </Suspense>
 
-      {/* Real-Time Core Web Vitals & Image Loading Speed Widget */}
-      {(role === 'super_admin' || role === 'editor') && (
-        <PerformanceMonitorDashboardWidget
-          mediaItems={mediaItems}
-          onRefresh={onRefresh}
-        />
-      )}
+          {/* Dedicated On-Page SEO Meta Tag Health Checker Widget */}
+          <Suspense fallback={<WidgetFallback heightClass="h-60" />}>
+            <SeoMetaHealthDashboardWidget
+              articles={articles}
+              onEditArticle={onEditArticle}
+              onOpenSeoCenter={() => onNavigate('seo')}
+              onRefresh={onRefresh}
+            />
+          </Suspense>
 
-      {/* Visual Overview Charts */}
-      <DashboardOverviewCharts
-        articles={articles}
-        categories={categories}
-        onNavigate={(target, statusFilter) => {
-          if (statusFilter) {
-            const hasReview = reviewArticles.some((a) => a.status === statusFilter);
-            const hasBlog = blogArticles.some((a) => a.status === statusFilter);
-            onNavigate(hasReview || !hasBlog ? 'reviews' : 'blog', { statusFilter });
-          } else {
-            onNavigate(target);
-          }
-        }}
-      />
+          {/* Real-Time Core Web Vitals & Image Loading Speed Widget */}
+          <Suspense fallback={<WidgetFallback heightClass="h-64" />}>
+            <PerformanceMonitorDashboardWidget
+              mediaItems={mediaItems}
+              onRefresh={onRefresh}
+            />
+          </Suspense>
+        </div>
+      ) : (
+        <Suspense fallback={<WidgetFallback heightClass="h-72" />}>
+          {/* Visual Overview Charts */}
+          <DashboardOverviewCharts
+            articles={articles}
+            categories={categories}
+            onNavigate={(target, statusFilter) => {
+              if (statusFilter) {
+                const hasReview = reviewArticles.some((a) => a.status === statusFilter);
+                const hasBlog = blogArticles.some((a) => a.status === statusFilter);
+                onNavigate(hasReview || !hasBlog ? 'reviews' : 'blog', { statusFilter });
+              } else {
+                onNavigate(target);
+              }
+            }}
+          />
+        </Suspense>
+      )}
 
       {/* Content Overview */}
       <section className="bg-white border border-[#EAE1D8] rounded-xl overflow-hidden">

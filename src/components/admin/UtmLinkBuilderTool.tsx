@@ -16,6 +16,7 @@ import {
   Wand2,
 } from 'lucide-react';
 import { buildLandingPageUrl } from '../../lib/landingPageService';
+import { buildResponsiveImageAttrs } from '../../lib/responsiveImages';
 import {
   buildUtmUrl,
   formatAttributedClickSource,
@@ -774,13 +775,20 @@ export function UtmLinkBuilderTool({
               </span>
             </div>
             <div className="flex flex-col sm:flex-row">
-              {previewMeta.image ? (
-                <img
-                  src={previewMeta.image}
-                  alt={previewMeta.title}
-                  className="w-full sm:w-28 h-24 sm:h-auto object-cover bg-[#F3ECE6] shrink-0"
-                />
-              ) : (
+              {previewMeta.image ? (() => {
+                const imgAttrs = buildResponsiveImageAttrs(previewMeta.image, '(max-width: 640px) 100vw, 112px', [224, 420]);
+                return (
+                  <img
+                    src={imgAttrs.src}
+                    srcSet={imgAttrs.srcSet}
+                    sizes={imgAttrs.sizes}
+                    alt={previewMeta.title}
+                    loading="lazy"
+                    decoding="async"
+                    className="w-full sm:w-28 h-24 sm:h-auto object-cover bg-[#F3ECE6] shrink-0"
+                  />
+                );
+              })() : (
                 <div className="w-full sm:w-24 h-16 sm:h-auto bg-[#F5EFE9] flex items-center justify-center shrink-0">
                   <Share2 className="w-5 h-5 text-[#A56572]/60" />
                 </div>

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { buildResponsiveImageAttrs } from '../../lib/responsiveImages';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -1850,6 +1851,12 @@ export function AdminArticlesView({
                   </button>
                 </div>
 
+                {Boolean(editing.featuredImage && /\.png(?:$|[?#])/i.test(editing.featuredImage.trim())) && (
+                  <p className="mb-2 text-[11px] leading-snug text-[#8C5B18] bg-[#FDF6E9] border border-[#F0DEC0] rounded-lg px-2.5 py-1.5">
+                    PNG detected — WebP or JPG loads faster and improves social share previews.
+                  </p>
+                )}
+
                 <input
                   type="text"
                   value={editing.featuredImageAlt || ''}
@@ -2020,13 +2027,20 @@ export function AdminArticlesView({
                   <div className="p-3.5 bg-[#FAF7F4] border border-[#E6DCD4] rounded-xl space-y-3">
                     <div className="flex items-center gap-3">
                       <div className="w-10 h-10 rounded-full bg-[#EDE3DA] border border-[#DFD5CA] overflow-hidden flex items-center justify-center shrink-0">
-                        {editing.authorAvatar ? (
-                          <img
-                            src={editing.authorAvatar}
-                            alt={editing.authorName || 'Author avatar'}
-                            className="w-full h-full object-cover"
-                          />
-                        ) : (
+                        {editing.authorAvatar ? (() => {
+                          const avatarAttrs = buildResponsiveImageAttrs(editing.authorAvatar, '40px', [80, 160]);
+                          return (
+                            <img
+                              src={avatarAttrs.src}
+                              srcSet={avatarAttrs.srcSet}
+                              sizes={avatarAttrs.sizes}
+                              alt={editing.authorName || 'Author avatar'}
+                              loading="lazy"
+                              decoding="async"
+                              className="w-full h-full object-cover"
+                            />
+                          );
+                        })() : (
                           <User className="w-4 h-4 text-[#8C715B]" />
                         )}
                       </div>

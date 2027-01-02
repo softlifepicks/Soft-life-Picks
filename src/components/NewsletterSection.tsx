@@ -53,7 +53,7 @@ export function NewsletterSection({
     return (
       <section
         aria-label="Newsletter signup"
-        className="max-w-6xl mx-auto px-5 sm:px-8 pt-14 sm:pt-20 pb-2"
+        className="cv-auto max-w-6xl mx-auto px-5 sm:px-8 pt-14 sm:pt-20 pb-2"
       >
         <ScrollReveal>
           <div className="rounded-3xl border border-[#E8DDD4] bg-[#F4ECE7] px-7 py-10 sm:px-12 sm:py-14 lg:px-16 lg:py-16 matte-shadow-xs">

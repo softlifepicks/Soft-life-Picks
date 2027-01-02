@@ -6,7 +6,5 @@ Disallow: /api/
 Disallow: /search
 Disallow: /lp
 Disallow: /lp/
-Disallow: /affiliate-disclosure
-Disallow: /affiliate-disclosure/
 
 Sitemap: https://softlifepicks.com/sitemap.xml

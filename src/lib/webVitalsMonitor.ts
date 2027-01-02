@@ -6,6 +6,7 @@ export interface VitalMeasurement {
   rating: VitalRating;
   updatedAt: number;
   route: string;
+  element?: string;
 }
 
 export interface ImageTimingRecord {
@@ -35,6 +36,7 @@ export interface RoutePerfSnapshot {
   slowImageCount: number;
   totalImageBytes: number;
   updatedAt: number;
+  lcpElement?: string;
 }
 
 export interface WeeklyVitalSnapshot {
@@ -421,7 +423,33 @@ export function logCurrentWeeklySnapshot(): PerfMonitorStore {
   return store;
 }
 
-function updateVital(key: VitalMetricKey, value: number, route: string): void {
+function describeLcpElement(entry: PerformanceEntry): string | undefined {
+  const lcpEntry = entry as PerformanceEntry & { element?: Element | null; url?: string };
+  if (lcpEntry.url) {
+    try {
+      const parsed = new URL(lcpEntry.url, window.location.origin);
+      const parts = parsed.pathname.split('/').filter(Boolean);
+      const name = parts[parts.length - 1] || parsed.hostname;
+      const short = name.length > 28 ? `${name.slice(0, 25)}...` : name;
+      return `img · ${short}`;
+    } catch {
+      return 'img';
+    }
+  }
+  const el = lcpEntry.element;
+  if (el && typeof el.tagName === 'string') {
+    const tag = el.tagName.toLowerCase();
+    const rawText = (el.textContent || '').trim().replace(/\s+/g, ' ');
+    if (rawText) {
+      const snippet = rawText.length > 24 ? `${rawText.slice(0, 22)}...` : rawText;
+      return `${tag} · "${snippet}"`;
+    }
+    return tag;
+  }
+  return undefined;
+}
+
+function updateVital(key: VitalMetricKey, value: number, route: string, element?: string): void {
   if (!Number.isFinite(value) || value < 0) return;
   const store = getStore();
   const now = Date.now();
@@ -430,10 +458,12 @@ function updateVital(key: VitalMetricKey, value: number, route: string): void {
     rating: rateVital(key, value),
     updatedAt: now,
     route,
+    ...(element ? { element } : {}),
   };
   const snap = ensureRouteSnapshot(store, route);
   if (key === 'lcp') {
     snap.lcpMs = value;
+    if (element) snap.lcpElement = element;
     recordWeeklyMetric(store, 'lcp', value, now);
   }
   if (key === 'fcp') snap.fcpMs = value;
@@ -610,7 +640,7 @@ export function startWebVitalsCollection(): void {
         const entries = list.getEntries();
         const last = entries[entries.length - 1];
         if (last) {
-          updateVital('lcp', last.startTime, currentRoute);
+          updateVital('lcp', last.startTime, currentRoute, describeLcpElement(last));
         }
       });
       lcpObserver.observe({ type: 'largest-contentful-paint', buffered: true });

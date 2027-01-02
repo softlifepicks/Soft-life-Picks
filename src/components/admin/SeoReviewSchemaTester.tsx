@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { buildResponsiveImageAttrs } from '../../lib/responsiveImages';
 import {
   AlertTriangle,
   Check,
@@ -748,16 +749,23 @@ export function SeoReviewSchemaTester({
                       {report.preview.headline}
                     </p>
                   </div>
-                  {report.preview.imageUrl && /^https?:\/\//i.test(report.preview.imageUrl) && (
-                    <img
-                      src={report.preview.imageUrl}
-                      alt={report.preview.headline}
-                      className="w-16 h-16 rounded-lg object-cover border border-[#EAE1D8] shrink-0 bg-[#FAF7F4]"
-                      onError={(e) => {
-                        (e.currentTarget as HTMLImageElement).style.display = 'none';
-                      }}
-                    />
-                  )}
+                  {report.preview.imageUrl && /^https?:\/\//i.test(report.preview.imageUrl) && (() => {
+                    const imgAttrs = buildResponsiveImageAttrs(report.preview.imageUrl, '64px', [128, 256]);
+                    return (
+                      <img
+                        src={imgAttrs.src}
+                        srcSet={imgAttrs.srcSet}
+                        sizes={imgAttrs.sizes}
+                        alt={report.preview.headline}
+                        loading="lazy"
+                        decoding="async"
+                        className="w-16 h-16 rounded-lg object-cover border border-[#EAE1D8] shrink-0 bg-[#FAF7F4]"
+                        onError={(e) => {
+                          (e.currentTarget as HTMLImageElement).style.display = 'none';
+                        }}
+                      />
+                    );
+                  })()}
                 </div>
 
                 {/* Rating / Offer / Author Meta Row */}

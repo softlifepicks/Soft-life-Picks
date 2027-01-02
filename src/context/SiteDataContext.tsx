@@ -262,7 +262,27 @@ export function SiteDataProvider({ children }: { children: React.ReactNode }) {
     // Standalone /lp/ landing pages do not need the full blog/product catalog to paint.
     if (isLandingPageRoute()) return;
     catalogRequestedRef.current = true;
-    void refreshCatalog({ silent: Boolean(initialCache) });
+    if (!initialCache) {
+      void refreshCatalog({ silent: false });
+      return;
+    }
+    const cacheAgeMs = Date.now() - initialCache.ts;
+    // Skip redundant network + full-tree re-render when the catalog was just fetched.
+    if (cacheAgeMs < 60_000) return;
+
+    const w = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    const runSilent = () => {
+      void refreshCatalog({ silent: true });
+    };
+    if (typeof w.requestIdleCallback === 'function') {
+      const id = w.requestIdleCallback(runSilent, { timeout: 2500 });
+      return () => w.cancelIdleCallback?.(id);
+    }
+    const timer = window.setTimeout(runSilent, 1500);
+    return () => window.clearTimeout(timer);
   }, [refreshCatalog, initialCache]);
 
   const value = useMemo(

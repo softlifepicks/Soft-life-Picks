@@ -161,6 +161,16 @@
     </image:image>
   </url>
   <url>
+    <loc>https://softlifepicks.com/beauty/haircare/haircare-routine</loc>
+    <lastmod>2027-01-02</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.9</priority>
+    <image:image>
+      <image:loc>https://firebasestorage.googleapis.com/v0/b/ai-studio-applet-webapp-d9016.firebasestorage.app/o/uploads%2F1798877531325-f460e89e-haircare-routine.webp?alt=media&amp;token=ba01c258-47ff-4198-ac47-532938fc80f5</image:loc>
+      <image:title>Straw-Like Strands? This Routine Is Your Hair’s Cry for Help, Answered!</image:title>
+    </image:image>
+  </url>
+  <url>
     <loc>https://softlifepicks.com/beauty/makeup/elf-big-mood-mascara-review-does-it-really-lift-and-volumize</loc>
     <lastmod>2026-12-31</lastmod>
     <changefreq>weekly</changefreq>
@@ -178,6 +188,16 @@
     <image:image>
       <image:loc>https://firebasestorage.googleapis.com/v0/b/ai-studio-applet-webapp-d9016.firebasestorage.app/o/uploads%2F1798508846794-78afe4ea-isdin-isdinceutics-hyaluronic-concentrate-hydrating-face-ser.png?alt=media&amp;token=7d8be36e-8075-488d-a2c1-d9c276b15fa7</image:loc>
       <image:title>Thirsty Skin? This ISDIN Serum Says It Has the Answer!</image:title>
+    </image:image>
+  </url>
+  <url>
+    <loc>https://softlifepicks.com/home-decor/furniture-storage/measure-room-for-furniture</loc>
+    <lastmod>2027-01-01</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.9</priority>
+    <image:image>
+      <image:loc>https://firebasestorage.googleapis.com/v0/b/ai-studio-applet-webapp-d9016.firebasestorage.app/o/uploads%2F1798798043648-8a4c909e-measure-room-for-furniture.webp?alt=media&amp;token=c8ab14f2-1ccd-45bb-aab3-db6d17cd6512</image:loc>
+      <image:title>Don’t Order That Furniture Until You Follow These Steps!</image:title>
     </image:image>
   </url>
   <url>
@@ -262,7 +282,7 @@
   </url>
   <url>
     <loc>https://softlifepicks.com/fashion/clothing/chrleisure-womens-biker-yoga-shorts-with-pockets-review</loc>
-    <lastmod>2026-12-31</lastmod>
+    <lastmod>2027-01-02</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
     <image:image>
@@ -336,7 +356,7 @@
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
     <image:image>
-      <image:loc>https://softlifepicks.com/src/assets/images/category_fashion_accessories_1797396275513.jpg</image:loc>
+      <image:loc>https://softlifepicks.com/src/assets/images/category_fashion_accessories_1797396275513.webp</image:loc>
       <image:title>Fashion</image:title>
     </image:image>
   </url>
@@ -376,7 +396,7 @@
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
     <image:image>
-      <image:loc>https://softlifepicks.com/src/assets/images/category_home_decor_1797396274813.jpg</image:loc>
+      <image:loc>https://softlifepicks.com/src/assets/images/category_home_decor_1797396274813.webp</image:loc>
       <image:title>Home Decor</image:title>
     </image:image>
   </url>
@@ -396,7 +416,7 @@
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
     <image:image>
-      <image:loc>https://softlifepicks.com/src/assets/images/category_beauty_skincare_1797396273850.jpg</image:loc>
+      <image:loc>https://softlifepicks.com/src/assets/images/category_beauty_skincare_1797396273850.webp</image:loc>
       <image:title>Beauty</image:title>
     </image:image>
   </url>
@@ -408,6 +428,16 @@
     <image:image>
       <image:loc>https://firebasestorage.googleapis.com/v0/b/ai-studio-applet-webapp-d9016.firebasestorage.app/o/uploads%2F1798073653274-13f33109-kitchen-dining.webp?alt=media&amp;token=7bba9744-724e-4d6d-a117-3bc6a182dafa</image:loc>
       <image:title>Kitchen &amp; Dining</image:title>
+    </image:image>
+  </url>
+  <url>
+    <loc>https://softlifepicks.com/beauty/haircare</loc>
+    <lastmod>2026-12-25</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.7</priority>
+    <image:image>
+      <image:loc>https://firebasestorage.googleapis.com/v0/b/ai-studio-applet-webapp-d9016.firebasestorage.app/o/uploads%2F1798220450217-9664f2cc-haircare.jpg?alt=media&amp;token=c8044203-7186-4541-8c9a-bacd21370e3e</image:loc>
+      <image:title>Haircare</image:title>
     </image:image>
   </url>
   <url>

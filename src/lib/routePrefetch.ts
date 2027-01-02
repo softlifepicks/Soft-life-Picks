@@ -139,10 +139,23 @@ export function scheduleIdleRoutePrefetch(): () => void {
     return () => {};
   }
 
-  const run = () => {
-    void loadCategoryPage().catch(() => {});
-    void loadReviewsPage().catch(() => {});
-    void loadReviewDetailPage().catch(() => {});
+  const loaders: Array<() => Promise<unknown>> = [
+    loadReviewsPage,
+    loadReviewDetailPage,
+    loadCategoryPage,
+    loadBlogPage,
+    loadSearchPage,
+  ];
+  const timers: number[] = [];
+  let cancelled = false;
+
+  const startQueue = () => {
+    loaders.forEach((loader, idx) => {
+      const t = window.setTimeout(() => {
+        if (!cancelled) void loader().catch(() => {});
+      }, idx * 450);
+      timers.push(t);
+    });
   };
 
   const w = window as Window & {
@@ -150,10 +163,16 @@ export function scheduleIdleRoutePrefetch(): () => void {
     cancelIdleCallback?: (id: number) => void;
   };
 
+  let idleId: number | null = null;
   if (typeof w.requestIdleCallback === 'function') {
-    const id = w.requestIdleCallback(run, { timeout: 2800 });
-    return () => w.cancelIdleCallback?.(id);
+    idleId = w.requestIdleCallback(startQueue, { timeout: 2400 });
+  } else {
+    timers.push(window.setTimeout(startQueue, 1400));
   }
-  const timer = window.setTimeout(run, 1800);
-  return () => window.clearTimeout(timer);
+
+  return () => {
+    cancelled = true;
+    if (idleId !== null) w.cancelIdleCallback?.(idleId);
+    timers.forEach((t) => window.clearTimeout(t));
+  };
 }

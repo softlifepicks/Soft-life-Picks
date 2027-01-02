@@ -62,8 +62,8 @@ export function ScrollReveal({
         }
       },
       {
-        rootMargin: '0px 0px -36px 0px',
-        threshold: 0.04,
+        rootMargin: '80px 0px -16px 0px',
+        threshold: 0.01,
       }
     );
 

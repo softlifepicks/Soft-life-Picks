@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Sparkles } from 'lucide-react';
+import { buildResponsiveImageAttrs } from '../lib/responsiveImages';
 
 interface EditorialImageProps {
   src?: string;
@@ -11,66 +12,6 @@ interface EditorialImageProps {
   sizes?: string;
   width?: number;
   height?: number;
-}
-
-const BUNDLED_IMAGE_WEBP_MAP: Record<string, { webp: string; srcSet?: string }> = {
-  '/src/assets/images/hero_softlife_flatlay_1797396276947.jpg': {
-    webp: '/src/assets/images/hero_softlife_flatlay_1797396276947.webp',
-    srcSet:
-      '/src/assets/images/hero_softlife_flatlay_1797396276947-760w.webp 760w, /src/assets/images/hero_softlife_flatlay_1797396276947.webp 1200w',
-  },
-  '/src/assets/images/category_beauty_skincare_1797396273850.jpg': {
-    webp: '/src/assets/images/category_beauty_skincare_1797396273850.webp',
-  },
-  '/src/assets/images/category_fashion_accessories_1797396275513.jpg': {
-    webp: '/src/assets/images/category_fashion_accessories_1797396275513.webp',
-  },
-  '/src/assets/images/category_home_decor_1797396274813.jpg': {
-    webp: '/src/assets/images/category_home_decor_1797396274813.webp',
-  },
-  '/src/assets/images/product_ceramic_diffuser_1797396275644.jpg': {
-    webp: '/src/assets/images/product_ceramic_diffuser_1797396275644.webp',
-  },
-  '/src/assets/images/product_silk_pillowcase_1797396275581.jpg': {
-    webp: '/src/assets/images/product_silk_pillowcase_1797396275581.webp',
-  },
-};
-
-function buildResponsiveSrcSet(rawSrc: string): string | undefined {
-  if (!rawSrc) return undefined;
-  const widths = [400, 640, 960, 1280];
-  if (/^https:\/\/images\.unsplash\.com\//i.test(rawSrc)) {
-    try {
-      return widths
-        .map((w) => {
-          const u = new URL(rawSrc);
-          u.searchParams.set('auto', 'format');
-          u.searchParams.set('fit', 'crop');
-          u.searchParams.set('w', String(w));
-          if (!u.searchParams.has('q')) u.searchParams.set('q', '75');
-          return `${u.toString()} ${w}w`;
-        })
-        .join(', ');
-    } catch {
-      return undefined;
-    }
-  }
-  if (/^https:\/\/images\.pexels\.com\/photos\//i.test(rawSrc)) {
-    try {
-      return widths
-        .map((w) => {
-          const u = new URL(rawSrc);
-          u.searchParams.set('auto', 'compress');
-          u.searchParams.set('cs', 'tinysrgb');
-          u.searchParams.set('w', String(w));
-          return `${u.toString()} ${w}w`;
-        })
-        .join(', ');
-    } catch {
-      return undefined;
-    }
-  }
-  return undefined;
 }
 
 export function EditorialImage({
@@ -107,14 +48,14 @@ export function EditorialImage({
     );
   }
 
-  const webpEntry = BUNDLED_IMAGE_WEBP_MAP[src.split(/[?#]/)[0]];
-  const responsiveSrcSet = webpEntry ? undefined : buildResponsiveSrcSet(src);
+  const attrs = buildResponsiveImageAttrs(src, sizes);
+  const webpEntry = attrs.bundledEntry;
 
   const imgEl = (
     <img
-      src={src}
-      srcSet={responsiveSrcSet}
-      sizes={responsiveSrcSet ? sizes : undefined}
+      src={webpEntry ? webpEntry.fallback : attrs.src}
+      srcSet={webpEntry ? undefined : attrs.srcSet}
+      sizes={webpEntry ? undefined : attrs.sizes}
       alt={safeAlt}
       width={width}
       height={height}
@@ -133,7 +74,7 @@ export function EditorialImage({
         <source
           type="image/webp"
           srcSet={webpEntry.srcSet || webpEntry.webp}
-          sizes={webpEntry.srcSet ? sizes || '(max-width: 1024px) 100vw, 560px' : undefined}
+          sizes={webpEntry.srcSet ? sizes : undefined}
         />
         {imgEl}
       </picture>

@@ -5320,8 +5320,11 @@ async function startServer() {
 
     const xmlItems = urls
       .map((u) => {
-        const imgBlock = u.imageUrl
-          ? `\n    <image:image>\n      <image:loc>${escapeXml(u.imageUrl)}</image:loc>${
+        const normalizedImgUrl = u.imageUrl
+          ? u.imageUrl.replace(/(\/src\/assets\/images\/[^"?#]+)\.jpg(?=$|[?#])/i, '$1.webp')
+          : '';
+        const imgBlock = normalizedImgUrl
+          ? `\n    <image:image>\n      <image:loc>${escapeXml(normalizedImgUrl)}</image:loc>${
               u.imageTitle ? `\n      <image:title>${escapeXml(u.imageTitle)}</image:title>` : ''
             }\n    </image:image>`
           : '';
@@ -5476,8 +5479,11 @@ async function startServer() {
 
       const xmlItems = urls
         .map((u) => {
-          const imgBlock = u.imageUrl
-            ? `\n    <image:image>\n      <image:loc>${escapeXml(u.imageUrl)}</image:loc>${
+          const normalizedImgUrl = u.imageUrl
+            ? u.imageUrl.replace(/(\/src\/assets\/images\/[^"?#]+)\.jpg(?=$|[?#])/i, '$1.webp')
+            : '';
+          const imgBlock = normalizedImgUrl
+            ? `\n    <image:image>\n      <image:loc>${escapeXml(normalizedImgUrl)}</image:loc>${
                 u.imageTitle ? `\n      <image:title>${escapeXml(u.imageTitle)}</image:title>` : ''
               }\n    </image:image>`
             : '';

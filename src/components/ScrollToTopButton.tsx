@@ -14,14 +14,19 @@ export function ScrollToTopButton() {
   useEffect(() => {
     if (typeof window === 'undefined') return;
     let rafId: number | null = null;
+    let maxScroll = 0;
+
+    const measureMaxScroll = () => {
+      maxScroll = Math.max(
+        document.documentElement.scrollHeight - window.innerHeight,
+        0
+      );
+    };
 
     const update = () => {
       rafId = null;
       const scrollY = window.scrollY || document.documentElement.scrollTop || 0;
-      const maxScroll = Math.max(
-        document.documentElement.scrollHeight - window.innerHeight,
-        0
-      );
+      if (maxScroll <= 0) measureMaxScroll();
       const ratio = maxScroll > 0 ? Math.min(1, Math.max(0, scrollY / maxScroll)) : 0;
 
       if (progressCircleRef.current) {
@@ -41,16 +46,29 @@ export function ScrollToTopButton() {
       rafId = window.requestAnimationFrame(update);
     };
 
+    const handleResize = () => {
+      measureMaxScroll();
+      schedule();
+    };
+
+    measureMaxScroll();
     update();
     window.addEventListener('scroll', schedule, { passive: true });
-    window.addEventListener('resize', schedule, { passive: true });
+    window.addEventListener('resize', handleResize, { passive: true });
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined' && document.body) {
+      resizeObserver = new ResizeObserver(handleResize);
+      resizeObserver.observe(document.body);
+    }
 
     return () => {
       if (rafId !== null) {
         window.cancelAnimationFrame(rafId);
       }
       window.removeEventListener('scroll', schedule);
-      window.removeEventListener('resize', schedule);
+      window.removeEventListener('resize', handleResize);
+      resizeObserver?.disconnect();
     };
   }, []);
 
@@ -62,7 +80,7 @@ export function ScrollToTopButton() {
       title="Back to top"
       tabIndex={visible ? 0 : -1}
       aria-hidden={!visible}
-      className={`group fixed bottom-5 right-5 sm:bottom-7 sm:right-7 z-30 w-11 h-11 rounded-full bg-[#FCF9F4] text-[#34312F] hover:text-[#A56572] matte-shadow-sm border border-[#E8DDD4] hover:border-[#C3A68D] inline-flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A56572]/40 focus-visible:ring-offset-2 transition-[opacity,transform,color,border-color,box-shadow,background-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+      className={`group fixed bottom-[calc(1.25rem+var(--sticky-bar-offset,0px))] right-5 lg:bottom-7 lg:right-7 z-30 w-11 h-11 rounded-full bg-[#FCF9F4] text-[#34312F] hover:text-[#A56572] matte-shadow-sm border border-[#E8DDD4] hover:border-[#C3A68D] inline-flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A56572]/40 focus-visible:ring-offset-2 transition-[opacity,transform,bottom,color,border-color,box-shadow,background-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
         visible
           ? 'opacity-100 translate-y-0 scale-100 pointer-events-auto'
           : 'opacity-0 translate-y-3 scale-90 pointer-events-none'
@@ -92,7 +110,6 @@ export function ScrollToTopButton() {
           strokeLinecap="round"
           strokeDasharray={RING_CIRCUMFERENCE}
           strokeDashoffset={RING_CIRCUMFERENCE}
-          className="transition-[stroke-dashoffset] duration-150 ease-out"
         />
       </svg>
       <ArrowUp className="w-4 h-4 relative z-10 transition-transform duration-200 group-hover:-translate-y-0.5" strokeWidth={1.85} />

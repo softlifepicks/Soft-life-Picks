@@ -1,4 +1,5 @@
 import { stripEmDashes } from './textNormalize';
+import { buildResponsiveImageAttrs } from './responsiveImages';
 
 const ALLOWED_TAGS = new Set([
   'P',
@@ -120,7 +121,7 @@ export function sanitizeEditorialHtml(dirtyHtml: string): string {
           continue;
         }
 
-        if (child.tagName === 'IMG' && (name === 'src' || name === 'alt')) {
+        if (child.tagName === 'IMG' && (name === 'src' || name === 'alt' || name === 'srcset' || name === 'sizes')) {
           if (name === 'src') {
             const safe = val.startsWith('/') || /^https?:\/\//i.test(val);
             if (!safe) child.removeAttribute('src');
@@ -129,6 +130,19 @@ export function sanitizeEditorialHtml(dirtyHtml: string): string {
             if (!child.getAttribute('decoding')) child.setAttribute('decoding', 'async');
           } else if (name === 'alt') {
             child.setAttribute('alt', stripEmDashes(attr.value));
+          } else if (name === 'srcset') {
+            const safeParts = val
+              .split(',')
+              .map((part) => part.trim())
+              .filter((part) => {
+                const urlToken = part.split(/\s+/)[0] || '';
+                return urlToken.startsWith('/') || /^https?:\/\//i.test(urlToken);
+              });
+            if (safeParts.length > 0) {
+              child.setAttribute('srcset', safeParts.join(', '));
+            } else {
+              child.removeAttribute('srcset');
+            }
           }
           continue;
         }
@@ -137,12 +151,25 @@ export function sanitizeEditorialHtml(dirtyHtml: string): string {
           continue;
         }
 
-        if (!['href', 'target', 'rel', 'src', 'alt', 'referrerpolicy', 'loading', 'decoding'].includes(name)) {
+        if (!['href', 'target', 'rel', 'src', 'alt', 'srcset', 'sizes', 'referrerpolicy', 'loading', 'decoding'].includes(name)) {
           child.removeAttribute(attr.name);
         }
       }
 
       if (child.tagName === 'IMG') {
+        const currentSrc = (child.getAttribute('src') || '').trim();
+        if (currentSrc) {
+          const responsive = buildResponsiveImageAttrs(currentSrc, '(max-width: 768px) 100vw, 760px');
+          if (responsive.src !== currentSrc) {
+            child.setAttribute('src', responsive.src);
+          }
+          if (!child.getAttribute('srcset') && responsive.srcSet) {
+            child.setAttribute('srcset', responsive.srcSet);
+          }
+          if (!child.getAttribute('sizes') && responsive.sizes) {
+            child.setAttribute('sizes', responsive.sizes);
+          }
+        }
         if (!child.getAttribute('loading')) child.setAttribute('loading', 'lazy');
         if (!child.getAttribute('decoding')) child.setAttribute('decoding', 'async');
         if (!child.getAttribute('referrerpolicy')) child.setAttribute('referrerpolicy', 'no-referrer');

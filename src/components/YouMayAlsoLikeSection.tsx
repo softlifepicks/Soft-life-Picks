@@ -116,7 +116,7 @@ export function YouMayAlsoLikeSection({
   return (
     <section
       aria-labelledby="you-may-also-like-heading"
-      className="max-w-6xl mx-auto px-5 sm:px-8 pt-10 pb-10"
+      className="cv-auto max-w-6xl mx-auto px-5 sm:px-8 pt-10 pb-10"
     >
       <div className="border-t border-[#EFE8E1] pt-14">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-9">

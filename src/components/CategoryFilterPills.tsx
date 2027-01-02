@@ -13,6 +13,7 @@ interface CategoryFilterPillsProps {
   allLabel?: string;
   ariaLabel?: string;
   compact?: boolean;
+  singleRow?: boolean;
   showSubcategoryPills?: boolean;
   onSelectCategory: (categorySlug: string) => void;
   onSelectSubcategory?: (categorySlug: string, subcategorySlug: string) => void;
@@ -29,6 +30,7 @@ export function CategoryFilterPills({
   allLabel = 'All Categories',
   ariaLabel = 'Filter by category',
   compact = false,
+  singleRow = false,
   showSubcategoryPills = false,
   onSelectCategory,
   onSelectSubcategory,
@@ -74,28 +76,34 @@ export function CategoryFilterPills({
   return (
     <div ref={containerRef} className="space-y-2.5">
       <div
-        className="flex flex-wrap items-center gap-2"
+        className={`flex items-center gap-2 py-1 ${
+          singleRow
+            ? 'flex-nowrap overflow-x-auto no-scrollbar sm:flex-wrap sm:overflow-visible'
+            : 'flex-wrap'
+        }`}
         role="group"
         aria-label={ariaLabel}
       >
-        <button
-          type="button"
-          aria-pressed={selectedCategory === 'all'}
-          onClick={() => {
-            setOpenDropdownSlug(null);
-            onSelectCategory('all');
-          }}
-          className={`inline-flex items-center gap-2 ${pillPadding} rounded-full border font-medium transition-all duration-200 whitespace-nowrap shrink-0 cursor-pointer ${
-            selectedCategory === 'all'
-              ? 'bg-[#A56572] border-[#A56572] text-white matte-shadow-xs'
-              : 'bg-[#FFFDFA] border-[#DFD5CA] text-[#5E5751] hover:text-[#34312F] hover:border-[#C9A98F] hover:bg-[#FAF7F4]'
-          }`}
-        >
-          <span>{allLabel}</span>
-          <span className={countClasses(selectedCategory === 'all')}>
-            {totalCount}
-          </span>
-        </button>
+        <div className="pill-slide-slot shrink-0">
+          <button
+            type="button"
+            aria-pressed={selectedCategory === 'all'}
+            onClick={() => {
+              setOpenDropdownSlug(null);
+              onSelectCategory('all');
+            }}
+            className={`pill-hover-bounce inline-flex items-center gap-2 ${pillPadding} rounded-full border font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+              selectedCategory === 'all'
+                ? 'bg-[#A56572] border-[#A56572] text-white matte-shadow-xs'
+                : 'bg-[#FFFDFA] border-[#DFD5CA] text-[#5E5751] hover:text-[#34312F] hover:border-[#C9A98F] hover:bg-[#FAF7F4]'
+            }`}
+          >
+            <span>{allLabel}</span>
+            <span className={countClasses(selectedCategory === 'all')}>
+              {totalCount}
+            </span>
+          </button>
+        </div>
 
         {categories.map((cat) => {
           const subs = subcategoriesByParent?.get(cat.slug) || [];
@@ -110,7 +118,7 @@ export function CategoryFilterPills({
           const isMuted = !isCatActive && catCount === 0;
 
           return (
-            <div key={cat.id} className="relative">
+            <div key={cat.id} className={`pill-slide-slot relative shrink-0 ${isOpen ? 'z-20' : 'z-0'}`}>
               <button
                 type="button"
                 aria-pressed={isCatActive}
@@ -131,7 +139,7 @@ export function CategoryFilterPills({
                     onSelectCategory(cat.slug);
                   }
                 }}
-                className={`inline-flex items-center gap-1.5 ${pillPadding} rounded-full border font-medium transition-all duration-200 whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`pill-hover-bounce inline-flex items-center gap-1.5 ${pillPadding} rounded-full border font-medium whitespace-nowrap shrink-0 cursor-pointer ${
                   isCatActive
                     ? 'bg-[#A56572] border-[#A56572] text-white matte-shadow-xs'
                     : isMuted
@@ -222,7 +230,7 @@ export function CategoryFilterPills({
             key={activeCategoryObj.slug}
             role="group"
             aria-label={`${activeCategoryObj.name} subcategory filter pills`}
-            className="panel-transition flex flex-wrap items-center gap-1.5"
+            className="pill-sub-slide-in flex flex-wrap items-center gap-1.5 py-0.5"
           >
             <span className="text-[11px] uppercase tracking-wider text-[#7B736C] mr-1">
               {activeCategoryObj.name}:
@@ -233,7 +241,7 @@ export function CategoryFilterPills({
               onClick={() =>
                 onSelectSubcategory(activeCategoryObj.slug, 'all')
               }
-              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-[11px] font-medium transition-colors cursor-pointer ${
+              className={`pill-hover-bounce inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-[11px] font-medium cursor-pointer ${
                 selectedSubcategory === 'all'
                   ? 'bg-[#34312F] border-[#34312F] text-white'
                   : 'bg-[#FFFDFA] border-[#EAE1D8] text-[#5E5751] hover:border-[#C9A98F] hover:text-[#34312F]'
@@ -256,7 +264,7 @@ export function CategoryFilterPills({
                   onClick={() =>
                     onSelectSubcategory(activeCategoryObj.slug, sub.slug)
                   }
-                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-[11px] font-medium transition-colors cursor-pointer ${
+                  className={`pill-hover-bounce inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-[11px] font-medium cursor-pointer ${
                     isSubActive
                       ? 'bg-[#34312F] border-[#34312F] text-white'
                       : count > 0

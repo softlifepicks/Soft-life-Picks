@@ -56,7 +56,9 @@ export function AdminCategoriesView({
   const defaultType: CategoryScope = isBlogScope ? 'blog' : 'all';
 
   const [search, setSearch] = useState('');
-  const [scopeFilter, setScopeFilter] = useState<'default' | 'all' | 'blog' | 'reviews' | 'shared'>('default');
+  const [scopeFilter, setScopeFilter] = useState<'default' | 'all' | 'blog' | 'reviews' | 'shared'>(() =>
+    isBlogScope ? 'default' : 'all'
+  );
   const [editing, setEditing] = useState<Category | null>(null);
   const [isNew, setIsNew] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -67,8 +69,8 @@ export function AdminCategoriesView({
   const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
-    setScopeFilter('default');
-  }, [scope]);
+    setScopeFilter(isBlogScope ? 'default' : 'all');
+  }, [isBlogScope]);
 
   useEffect(() => {
     if (!initialCreate) return;
@@ -502,7 +504,11 @@ export function AdminCategoriesView({
             className="w-full pl-10 pr-4 py-2 bg-white border border-[#DFD5CA] rounded-lg text-sm"
           />
         </div>
-        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+        <div
+          role="tablist"
+          aria-label="Filter categories by scope"
+          className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#F4EFEA] border border-[#E6DCD4] text-xs"
+        >
           {(isBlogScope
             ? [
                 { id: 'default', label: 'Blog & Shared' },
@@ -511,22 +517,24 @@ export function AdminCategoriesView({
                 { id: 'all', label: 'All' },
               ]
             : [
-                { id: 'default', label: 'Reviews & Shared' },
+                { id: 'all', label: 'All' },
+                { id: 'shared', label: 'Shared' },
                 { id: 'reviews', label: 'Reviews Only' },
                 { id: 'blog', label: 'Blog Only' },
-                { id: 'all', label: 'All' },
               ]
           ).map((tab) => {
             const active = scopeFilter === tab.id;
             return (
               <button
                 key={tab.id}
+                role="tab"
+                aria-selected={active}
                 type="button"
                 onClick={() => setScopeFilter(tab.id as typeof scopeFilter)}
-                className={`px-3 py-1.5 rounded-full border transition-colors cursor-pointer ${
+                className={`px-3 py-1.5 rounded-lg transition-colors cursor-pointer ${
                   active
-                    ? 'bg-[#34312F] text-white border-[#34312F] font-medium'
-                    : 'bg-white text-[#5E5751] border-[#DFD5CA] hover:bg-[#FAF7F4]'
+                    ? 'bg-white text-[#34312F] font-medium shadow-xs'
+                    : 'text-[#6B645E] hover:text-[#34312F]'
                 }`}
               >
                 {tab.label}

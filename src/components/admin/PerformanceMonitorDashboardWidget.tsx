@@ -380,7 +380,7 @@ export function PerformanceMonitorDashboardWidget({
               </span>
             </div>
             <p className="text-xs text-[#6B645E] mt-0.5">
-              Live browser timings for Core Web Vitals and image loading speeds across visited routes.
+              Live browser timings for Core Web Vitals and image loading speeds across visited routes. Stored in this browser only.
             </p>
           </div>
         </div>
@@ -655,6 +655,151 @@ export function PerformanceMonitorDashboardWidget({
               ? rateVital(key, routeValue)
               : latest?.rating ?? 'pending';
             const progress = getVitalProgressPercent(key, displayValue);
+
+            if (key === 'lcp' || key === 'fcp') {
+              const isLcp = key === 'lcp';
+              const thresholdDeltaMs =
+                displayValue !== null ? Math.round(displayValue - meta.goodThreshold) : null;
+              const deltaText =
+                thresholdDeltaMs === null
+                  ? formatThresholdTarget(key)
+                  : thresholdDeltaMs <= 0
+                  ? `${formatDurationMs(Math.abs(thresholdDeltaMs))} faster than ${formatDurationMs(meta.goodThreshold)}`
+                  : `+${formatDurationMs(thresholdDeltaMs)} over ${formatDurationMs(meta.goodThreshold)}`;
+              const measuredRoute = activeRouteSummary?.route ?? latest?.route ?? null;
+              const lcpElement = isLcp
+                ? activeRouteSummary?.lcpElement ?? latest?.element ?? null
+                : null;
+              const isFilteredToThisRoute = measuredRoute !== null && routeFilter === measuredRoute;
+              const goodMarkerPct = Math.round(
+                (meta.goodThreshold / (meta.poorThreshold * 1.25)) * 100
+              );
+              const surfaceClass =
+                displayRating === 'good'
+                  ? 'border-[#CFE1D2] bg-[#F4F8F4]'
+                  : displayRating === 'needs-improvement'
+                  ? 'border-[#EBDCBA] bg-[#FFFBF2]'
+                  : displayRating === 'poor'
+                  ? 'border-[#F1D5D5] bg-[#FDF2F2]'
+                  : 'border-[#E6DCD4] bg-[#FAF7F4]';
+              const deltaColor =
+                thresholdDeltaMs === null
+                  ? 'text-[#7B736C]'
+                  : thresholdDeltaMs <= 0
+                  ? 'text-[#2D5F36]'
+                  : displayRating === 'poor'
+                  ? 'text-[#9E3535]'
+                  : 'text-[#6B4F1D]';
+              const tipText =
+                displayRating === 'needs-improvement' || displayRating === 'poor'
+                  ? isLcp
+                    ? lcpElement?.startsWith('img')
+                      ? 'Optimize & preload this LCP image as WebP.'
+                      : 'Keep hero media preloaded and critical CSS light.'
+                    : 'Defer non-critical scripts and preload fonts.'
+                  : null;
+
+              return (
+                <div
+                  key={key}
+                  className={`border rounded-xl p-3.5 flex flex-col justify-between gap-2.5 transition-colors ${surfaceClass}`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-start gap-2 min-w-0">
+                      <span
+                        className={`mt-0.5 w-6 h-6 rounded-md flex items-center justify-center shrink-0 ${
+                          isLcp
+                            ? 'bg-[#F4E8E5] text-[#A56572]'
+                            : 'bg-[#EFE8E1] text-[#6B5A4C]'
+                        }`}
+                        aria-hidden="true"
+                      >
+                        {isLcp ? <ImageIcon className="w-3.5 h-3.5" /> : <Zap className="w-3.5 h-3.5" />}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-semibold tracking-wide text-[#34312F]">
+                          {meta.label}
+                        </p>
+                        <p className="text-[10px] text-[#7B736C] leading-tight mt-0.5">
+                          {meta.fullName}
+                        </p>
+                      </div>
+                    </div>
+                    <span
+                      className={`text-[10px] font-medium px-1.5 py-0.5 rounded border whitespace-nowrap shrink-0 ${ratingBadgeClasses(
+                        displayRating
+                      )}`}
+                    >
+                      {ratingLabel(displayRating)}
+                    </span>
+                  </div>
+
+                  <div>
+                    <div className="flex items-baseline justify-between gap-2">
+                      <p className="font-serif text-[26px] font-semibold text-[#34312F] tabular-nums leading-none">
+                        {formatVitalValue(key, displayValue)}
+                      </p>
+                      {measuredRoute && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setRouteFilter(isFilteredToThisRoute ? 'all' : measuredRoute)
+                          }
+                          title={
+                            isFilteredToThisRoute
+                              ? 'Clear route filter'
+                              : `Filter metrics to ${measuredRoute}`
+                          }
+                          className={`text-[10px] font-medium px-1.5 py-0.5 rounded border truncate max-w-[96px] cursor-pointer transition-colors ${
+                            isFilteredToThisRoute
+                              ? 'bg-[#34312F] text-white border-[#34312F]'
+                              : 'bg-white text-[#6B645E] border-[#DFD5CA] hover:border-[#A56572] hover:text-[#34312F]'
+                          }`}
+                        >
+                          {measuredRoute}
+                        </button>
+                      )}
+                    </div>
+
+                    <div
+                      className="relative mt-2 h-1.5 w-full rounded-full bg-[#EAE1D8] overflow-visible"
+                      title={`Good target ≤ ${formatDurationMs(meta.goodThreshold)}`}
+                    >
+                      <div
+                        className={`h-full rounded-full transition-all duration-300 ${ratingBarClasses(
+                          displayRating
+                        )}`}
+                        style={{ width: `${progress}%` }}
+                      />
+                      <span
+                        aria-hidden="true"
+                        className="absolute -top-0.5 -bottom-0.5 w-[2px] rounded-full bg-[#34312F]/45"
+                        style={{ left: `${goodMarkerPct}%` }}
+                      />
+                    </div>
+
+                    <p className={`text-[10px] font-medium mt-1.5 tabular-nums ${deltaColor}`}>
+                      {deltaText}
+                    </p>
+
+                    {lcpElement && (
+                      <p
+                        className="text-[10px] text-[#7B736C] mt-1 truncate"
+                        title={`LCP element: ${lcpElement}`}
+                      >
+                        Element: <span className="text-[#5E5751]">{lcpElement}</span>
+                      </p>
+                    )}
+
+                    {tipText && (
+                      <p className="text-[10px] text-[#6B4F1D] mt-1 pt-1 border-t border-[#EAE1D8] leading-snug">
+                        {tipText}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              );
+            }
 
             return (
               <div

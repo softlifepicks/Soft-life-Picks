@@ -23,6 +23,8 @@ import {
 } from '../../lib/imageFormats';
 import { uploadImageFile } from '../../lib/mediaUpload';
 import { makeId } from '../../lib/cmsService';
+import { buildResponsiveImageAttrs } from '../../lib/responsiveImages';
+import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import {
   AD_FORMATS,
   AD_PLACEMENTS,
@@ -94,17 +96,21 @@ export function AdCampaignEditor({
 }: AdCampaignEditorProps) {
   const { categories } = useSiteData();
   const isNew = !initialCampaign;
-  const [form, setForm] = useState<AdCampaign>(() =>
-    initialCampaign
+  const [{ initialForm, initialSnapshot }] = useState(() => {
+    const base = initialCampaign
       ? { ...initialCampaign, targetSubcategories: initialCampaign.targetSubcategories || [] }
-      : createEmptyCampaign(currentUserId)
-  );
+      : createEmptyCampaign(currentUserId);
+    return { initialForm: base, initialSnapshot: JSON.stringify(base) };
+  });
+  const [form, setForm] = useState<AdCampaign>(initialForm);
   const [previewDevice, setPreviewDevice] = useState<'desktop' | 'mobile'>('desktop');
   const [subcategoryScopeTab, setSubcategoryScopeTab] = useState<'all' | 'reviews' | 'blog'>('all');
   const [uploadingSlot, setUploadingSlot] = useState<'desktop' | 'mobile' | null>(null);
   const [libraryPickerSlot, setLibraryPickerSlot] = useState<'desktop' | 'mobile' | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const isDirty = useMemo(() => JSON.stringify(form) !== initialSnapshot, [form, initialSnapshot]);
+  useUnsavedChangesGuard(isDirty && !saving);
 
   const activeFormatMeta = useMemo(
     () => AD_FORMATS.find((f) => f.id === form.format) || AD_FORMATS[0],
@@ -1166,12 +1172,21 @@ export function AdCampaignEditor({
                   className="group text-left bg-[#FAF7F4] border border-[#EAE1D8] hover:border-[#A56572] rounded-2xl overflow-hidden cursor-pointer"
                 >
                   <div className="aspect-[16/10] bg-[#F2EAE2] overflow-hidden">
-                    <img
-                      src={c.imageUrl}
-                      alt={c.altText || c.title}
-                      className="w-full h-full object-cover"
-                      referrerPolicy="no-referrer"
-                    />
+                    {(() => {
+                      const imgAttrs = buildResponsiveImageAttrs(c.imageUrl, '(max-width: 640px) 50vw, 240px');
+                      return (
+                        <img
+                          src={imgAttrs.src}
+                          srcSet={imgAttrs.srcSet}
+                          sizes={imgAttrs.sizes}
+                          alt={c.altText || c.title}
+                          loading="lazy"
+                          decoding="async"
+                          className="w-full h-full object-cover"
+                          referrerPolicy="no-referrer"
+                        />
+                      );
+                    })()}
                   </div>
                   <div className="p-3">
                     <p className="text-xs font-medium text-[#34312F] truncate">{c.title}</p>

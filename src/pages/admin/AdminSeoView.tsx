@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -50,35 +50,96 @@ import type {
   RedirectRule,
 } from '../../types/cms';
 import { ConfirmDialog } from '../../components/admin/ConfirmDialog';
-import { SeoHealthAuditCard } from '../../components/admin/SeoHealthAuditCard';
-import { SitemapViewerCard } from '../../components/admin/SitemapViewerCard';
-import { SeoSerpSocialLab } from '../../components/admin/SeoSerpSocialLab';
-import { SeoCannibalizationCard } from '../../components/admin/SeoCannibalizationCard';
-import { SeoSchemaValidatorCard } from '../../components/admin/SeoSchemaValidatorCard';
-import { SeoReviewSchemaTester } from '../../components/admin/SeoReviewSchemaTester';
-import { SeoArticleQuickEditModal } from '../../components/admin/SeoArticleQuickEditModal';
-import { SeoKeywordResearchTool } from '../../components/admin/SeoKeywordResearchTool';
-import { SeoAiContentGraderCard } from '../../components/admin/SeoAiContentGraderCard';
-import { SeoInternalLinkTool } from '../../components/admin/SeoInternalLinkTool';
-import { SeoMetaValidatorCard, validateArticleMeta } from '../../components/admin/SeoMetaValidatorCard';
-import { SitemapGeneratorSubmitterCard } from '../../components/admin/SitemapGeneratorSubmitterCard';
-import { SeoKeywordDensityChartCard } from '../../components/admin/SeoKeywordDensityChartCard';
-import { SeoHistoricalTrendsCard } from '../../components/admin/SeoHistoricalTrendsCard';
-import { Seo30DayTrendCard } from '../../components/admin/Seo30DayTrendCard';
-import { SeoDropAlertsCard } from '../../components/admin/SeoDropAlertsCard';
-import { SeoOverallHealthGaugeCard } from '../../components/admin/SeoOverallHealthGaugeCard';
-import { SeoContentAuditTool } from '../../components/admin/SeoContentAuditTool';
-import { SeoCompetitorComparisonTab } from '../../components/admin/SeoCompetitorComparisonTab';
-import { SeoKeywordGapTool } from '../../components/admin/SeoKeywordGapTool';
-import { SeoBacklinkMonitorTab } from '../../components/admin/SeoBacklinkMonitorTab';
-import { SeoBulkEditorTab } from '../../components/admin/SeoBulkEditorTab';
-import { SeoTagsManagerTab } from '../../components/admin/SeoTagsManagerTab';
-import { SeoAutoScannerTab } from '../../components/admin/SeoAutoScannerTab';
 import { collectFlaggedReviewTargets } from '../../lib/seoAutoFix';
 import { loadAutoScanCache, runSeoAutoScan } from '../../lib/seoAutoScanner';
 import { runContentAudit } from '../../lib/seoContentAudit';
 import { loadLinkHealthStore } from '../../lib/affiliateHealth';
 import type { SeoAlertConfig, SeoHealthSnapshot } from '../../lib/seoDropAlerts';
+
+const SeoHealthAuditCard = lazy(() =>
+  import('../../components/admin/SeoHealthAuditCard').then((m) => ({ default: m.SeoHealthAuditCard }))
+);
+const SitemapViewerCard = lazy(() =>
+  import('../../components/admin/SitemapViewerCard').then((m) => ({ default: m.SitemapViewerCard }))
+);
+const SeoSerpSocialLab = lazy(() =>
+  import('../../components/admin/SeoSerpSocialLab').then((m) => ({ default: m.SeoSerpSocialLab }))
+);
+const SeoCannibalizationCard = lazy(() =>
+  import('../../components/admin/SeoCannibalizationCard').then((m) => ({ default: m.SeoCannibalizationCard }))
+);
+const SeoSchemaValidatorCard = lazy(() =>
+  import('../../components/admin/SeoSchemaValidatorCard').then((m) => ({ default: m.SeoSchemaValidatorCard }))
+);
+const SeoReviewSchemaTester = lazy(() =>
+  import('../../components/admin/SeoReviewSchemaTester').then((m) => ({ default: m.SeoReviewSchemaTester }))
+);
+const SeoArticleQuickEditModal = lazy(() =>
+  import('../../components/admin/SeoArticleQuickEditModal').then((m) => ({ default: m.SeoArticleQuickEditModal }))
+);
+const SeoKeywordResearchTool = lazy(() =>
+  import('../../components/admin/SeoKeywordResearchTool').then((m) => ({ default: m.SeoKeywordResearchTool }))
+);
+const SeoAiContentGraderCard = lazy(() =>
+  import('../../components/admin/SeoAiContentGraderCard').then((m) => ({ default: m.SeoAiContentGraderCard }))
+);
+const SeoInternalLinkTool = lazy(() =>
+  import('../../components/admin/SeoInternalLinkTool').then((m) => ({ default: m.SeoInternalLinkTool }))
+);
+const SeoMetaValidatorCard = lazy(() =>
+  import('../../components/admin/SeoMetaValidatorCard').then((m) => ({ default: m.SeoMetaValidatorCard }))
+);
+const SitemapGeneratorSubmitterCard = lazy(() =>
+  import('../../components/admin/SitemapGeneratorSubmitterCard').then((m) => ({ default: m.SitemapGeneratorSubmitterCard }))
+);
+const SeoKeywordDensityChartCard = lazy(() =>
+  import('../../components/admin/SeoKeywordDensityChartCard').then((m) => ({ default: m.SeoKeywordDensityChartCard }))
+);
+const SeoHistoricalTrendsCard = lazy(() =>
+  import('../../components/admin/SeoHistoricalTrendsCard').then((m) => ({ default: m.SeoHistoricalTrendsCard }))
+);
+const Seo30DayTrendCard = lazy(() =>
+  import('../../components/admin/Seo30DayTrendCard').then((m) => ({ default: m.Seo30DayTrendCard }))
+);
+const SeoDropAlertsCard = lazy(() =>
+  import('../../components/admin/SeoDropAlertsCard').then((m) => ({ default: m.SeoDropAlertsCard }))
+);
+const SeoOverallHealthGaugeCard = lazy(() =>
+  import('../../components/admin/SeoOverallHealthGaugeCard').then((m) => ({ default: m.SeoOverallHealthGaugeCard }))
+);
+const SeoContentAuditTool = lazy(() =>
+  import('../../components/admin/SeoContentAuditTool').then((m) => ({ default: m.SeoContentAuditTool }))
+);
+const SeoCompetitorComparisonTab = lazy(() =>
+  import('../../components/admin/SeoCompetitorComparisonTab').then((m) => ({ default: m.SeoCompetitorComparisonTab }))
+);
+const SeoKeywordGapTool = lazy(() =>
+  import('../../components/admin/SeoKeywordGapTool').then((m) => ({ default: m.SeoKeywordGapTool }))
+);
+const SeoBacklinkMonitorTab = lazy(() =>
+  import('../../components/admin/SeoBacklinkMonitorTab').then((m) => ({ default: m.SeoBacklinkMonitorTab }))
+);
+const SeoBulkEditorTab = lazy(() =>
+  import('../../components/admin/SeoBulkEditorTab').then((m) => ({ default: m.SeoBulkEditorTab }))
+);
+const SeoTagsManagerTab = lazy(() =>
+  import('../../components/admin/SeoTagsManagerTab').then((m) => ({ default: m.SeoTagsManagerTab }))
+);
+const SeoAutoScannerTab = lazy(() =>
+  import('../../components/admin/SeoAutoScannerTab').then((m) => ({ default: m.SeoAutoScannerTab }))
+);
+
+function SeoTabFallback() {
+  return (
+    <div
+      className="min-h-[220px] flex items-center justify-center bg-white border border-[#EAE1D8] rounded-xl"
+      role="status"
+      aria-label="Loading SEO tool"
+    >
+      <div className="w-6 h-6 rounded-full border-2 border-[#E8DDD4] border-t-[#A56572] animate-spin" />
+    </div>
+  );
+}
 
 interface AdminSeoViewProps {
   globalSettings: GlobalSettingsData;
@@ -215,7 +276,14 @@ export function AdminSeoView({
       if (d) counts.set(d, (counts.get(d) || 0) + 1);
     }
     const dups = new Set([...counts.entries()].filter(([, c]) => c > 1).map(([k]) => k));
-    return published.filter((art) => !validateArticleMeta(art, dups).isPassing).length;
+    return published.filter((art) => {
+      const desc = (art.metaDescription || '').trim();
+      const kw = (art.focusKeywords || '').trim();
+      if (desc.length < 120 || desc.length > 160) return true;
+      if (dups.has(desc.toLowerCase())) return true;
+      if (!kw) return true;
+      return false;
+    }).length;
   }, [articles]);
 
   const contentAuditIssueCount = useMemo(() => {
@@ -762,6 +830,7 @@ export function AdminSeoView({
         </aside>
 
         <div className="flex-1 min-w-0 w-full space-y-6">
+        <Suspense fallback={<SeoTabFallback />}>
 
       {/* TAB: Overview & Audit */}
       {activeTab === 'overview' && (
@@ -1546,15 +1615,20 @@ export function AdminSeoView({
           </div>
         </section>
       )}
+        </Suspense>
         </div>
       </div>
 
-      <SeoArticleQuickEditModal
-        article={quickEditArticle}
-        onClose={() => setQuickEditArticle(null)}
-        onSaved={onRefresh}
-        onOpenFullEditor={(id) => onEditArticle(id)}
-      />
+      {quickEditArticle && (
+        <Suspense fallback={null}>
+          <SeoArticleQuickEditModal
+            article={quickEditArticle}
+            onClose={() => setQuickEditArticle(null)}
+            onSaved={onRefresh}
+            onOpenFullEditor={(id) => onEditArticle(id)}
+          />
+        </Suspense>
+      )}
 
       <ConfirmDialog
         open={Boolean(pendingDeleteRule)}

@@ -101,7 +101,10 @@ function AdminViewFallback() {
   );
 }
 
-const VALID_SECTIONS = new Set<AdminSection>(ADMIN_NAV_ITEMS.map((item) => item.id));
+const VALID_SECTIONS = new Set<AdminSection>([
+  ...ADMIN_NAV_ITEMS.map((item) => item.id),
+  'blog-categories',
+]);
 
 function parseSectionFromPath(pathname: string): AdminSection {
   const match = pathname.replace(/\/+$/, '').match(/^\/admin\/([^/]+)$/);
@@ -130,7 +133,8 @@ export function AdminDashboardPage() {
   const rawSection = parseSectionFromPath(location.pathname);
   const section: AdminSection = useMemo(() => {
     if (!role) return 'dashboard';
-    const meta = ADMIN_NAV_ITEMS.find((item) => item.id === rawSection);
+    const lookupId: AdminSection = rawSection === 'blog-categories' ? 'categories' : rawSection;
+    const meta = ADMIN_NAV_ITEMS.find((item) => item.id === lookupId);
     if (!meta || !meta.roles.includes(role)) return 'dashboard';
     return rawSection;
   }, [rawSection, role]);
@@ -187,22 +191,76 @@ export function AdminDashboardPage() {
     [messages]
   );
 
-  const seoGradeSummary = useMemo(() => {
-    if (initialLoading || (role !== 'super_admin' && role !== 'editor')) return null;
-    if (adminArticles.length === 0 && products.length === 0 && categories.length === 0) {
-      return null;
+  const seoAuditFingerprint = useMemo(() => {
+    const latestArtTs = adminArticles.reduce((max, a) => {
+      const ts = typeof a.updatedAt === 'string' ? a.updatedAt : '';
+      return ts > max ? ts : max;
+    }, '');
+    return `${adminArticles.length}:${products.length}:${categories.length}:${publicAuthors.length}:${redirects.length}:${latestArtTs}:${globalSettings.seoDefaultTitle || ''}:${globalSettings.seoDefaultDescription || ''}`;
+  }, [
+    adminArticles,
+    products.length,
+    categories.length,
+    publicAuthors.length,
+    redirects.length,
+    globalSettings.seoDefaultTitle,
+    globalSettings.seoDefaultDescription,
+  ]);
+
+  const [seoGradeSummary, setSeoGradeSummary] = useState<ReturnType<typeof runSeoHealthAudit>['gradeSummary'] | null>(null);
+
+  useEffect(() => {
+    if (initialLoading || (role !== 'super_admin' && role !== 'editor')) {
+      setSeoGradeSummary(null);
+      return;
     }
-    return runSeoHealthAudit({
-      globalSettings,
-      articles: adminArticles,
-      categories,
-      products,
-      authors: publicAuthors,
-      redirects,
-    }).gradeSummary;
+    if (adminArticles.length === 0 && products.length === 0 && categories.length === 0) {
+      setSeoGradeSummary(null);
+      return;
+    }
+
+    const cacheKey = `slp_seo_grade_cache_v1:${seoAuditFingerprint}`;
+    try {
+      const cached = window.sessionStorage.getItem(cacheKey);
+      if (cached) {
+        setSeoGradeSummary(JSON.parse(cached));
+        return;
+      }
+    } catch {
+      // ignore storage errors
+    }
+
+    const runAudit = () => {
+      const summary = runSeoHealthAudit({
+        globalSettings,
+        articles: adminArticles,
+        categories,
+        products,
+        authors: publicAuthors,
+        redirects,
+      }).gradeSummary;
+      setSeoGradeSummary(summary);
+      try {
+        window.sessionStorage.setItem(cacheKey, JSON.stringify(summary));
+      } catch {
+        // ignore quota errors
+      }
+    };
+
+    const w = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof w.requestIdleCallback === 'function') {
+      const id = w.requestIdleCallback(runAudit, { timeout: 2200 });
+      return () => w.cancelIdleCallback?.(id);
+    }
+    const timer = window.setTimeout(runAudit, 900);
+    return () => window.clearTimeout(timer);
   }, [
     initialLoading,
     role,
+    seoAuditFingerprint,
     globalSettings,
     adminArticles,
     categories,

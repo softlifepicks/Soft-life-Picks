@@ -163,8 +163,8 @@
 
 @keyframes pageFadeSlide {
   from {
-    opacity: 0;
-    transform: translateY(10px);
+    opacity: 1;
+    transform: translateY(6px);
   }
   to {
     opacity: 1;
@@ -701,8 +701,14 @@ html.dark .bg-\[\#F2EAE2\]\/80 {
   background-color: rgba(53, 45, 41, 0.82);
 }
 
-html.dark .bg-\[\#FFFDFA\]\/92 {
-  background-color: rgba(30, 26, 24, 0.92);
+html.dark .bg-\[\#FFFDFA\]\/92,
+html.dark .bg-\[\#FFFDFA\]\/94,
+html.dark .bg-\[\#FFFDFA\]\/95 {
+  background-color: rgba(30, 26, 24, 0.94);
+}
+
+html.dark .bg-\[\#FCF9F4\]\/95 {
+  background-color: rgba(21, 18, 17, 0.94);
 }
 
 html.dark .bg-\[\#FFFCF8\]\/95 {
@@ -1311,7 +1317,13 @@ html[data-reading-theme="sepia"] .bg-\[\#FFFDFC\] {
   background-color: #F4EAD8;
 }
 
+html[data-reading-theme="sepia"] .bg-\[\#FCF9F4\]\/95 {
+  background-color: rgba(244, 234, 216, 0.95);
+}
+
 html[data-reading-theme="sepia"] .bg-\[\#FFFDFA\],
+html[data-reading-theme="sepia"] .bg-\[\#FFFDFA\]\/92,
+html[data-reading-theme="sepia"] .bg-\[\#FFFDFA\]\/94,
 html[data-reading-theme="sepia"] .bg-white,
 html[data-reading-theme="sepia"] .matte-card {
   background-color: #FBF4E6;
@@ -1408,7 +1420,13 @@ html[data-reading-theme="rose"] .bg-\[\#FFFDFC\] {
   background-color: #F7EBEE;
 }
 
+html[data-reading-theme="rose"] .bg-\[\#FCF9F4\]\/95 {
+  background-color: rgba(247, 235, 238, 0.95);
+}
+
 html[data-reading-theme="rose"] .bg-\[\#FFFDFA\],
+html[data-reading-theme="rose"] .bg-\[\#FFFDFA\]\/92,
+html[data-reading-theme="rose"] .bg-\[\#FFFDFA\]\/94,
 html[data-reading-theme="rose"] .bg-white,
 html[data-reading-theme="rose"] .matte-card {
   background-color: #FDF5F7;
@@ -1573,6 +1591,84 @@ html[data-reading-theme="dark"] mark[data-slp-highlight-id][data-slp-color="lave
   animation: slp-highlight-pulse-anim 900ms ease-out;
 }
 
+/* Category filter pill bar: staggered slide-in + tactile hover bounce */
+@keyframes pillSlideIn {
+  0% {
+    opacity: 0;
+    transform: translateX(-14px) translateY(3px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0) translateY(0);
+  }
+}
+
+@keyframes pillSubSlideIn {
+  0% {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes pillHoverBounce {
+  0% {
+    transform: translateY(0) scale(1);
+  }
+  38% {
+    transform: translateY(-4px) scale(1.04);
+  }
+  68% {
+    transform: translateY(1px) scale(0.985);
+  }
+  100% {
+    transform: translateY(-2px) scale(1.02);
+  }
+}
+
+.pill-slide-slot {
+  animation: pillSlideIn 380ms var(--matte-ease) both;
+}
+
+.pill-slide-slot:nth-child(2) { animation-delay: 40ms; }
+.pill-slide-slot:nth-child(3) { animation-delay: 80ms; }
+.pill-slide-slot:nth-child(4) { animation-delay: 120ms; }
+.pill-slide-slot:nth-child(5) { animation-delay: 160ms; }
+.pill-slide-slot:nth-child(6) { animation-delay: 200ms; }
+.pill-slide-slot:nth-child(7) { animation-delay: 240ms; }
+.pill-slide-slot:nth-child(8) { animation-delay: 280ms; }
+.pill-slide-slot:nth-child(9) { animation-delay: 320ms; }
+.pill-slide-slot:nth-child(n+10) { animation-delay: 360ms; }
+
+.pill-sub-slide-in {
+  animation: pillSubSlideIn 280ms var(--matte-ease) both;
+}
+
+.pill-hover-bounce {
+  transition:
+    transform 260ms cubic-bezier(0.34, 1.56, 0.64, 1),
+    background-color 200ms ease,
+    border-color 200ms ease,
+    color 200ms ease,
+    box-shadow 200ms ease;
+  will-change: transform;
+}
+
+@media (hover: hover) {
+  .pill-hover-bounce:hover {
+    animation: pillHoverBounce 380ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+}
+
+.pill-hover-bounce:active {
+  animation: none;
+  transform: translateY(0) scale(0.96);
+  transition-duration: 90ms;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
@@ -1583,7 +1679,10 @@ html[data-reading-theme="dark"] mark[data-slp-highlight-id][data-slp-color="lave
   .hero-enter-eyebrow,
   .hero-enter-title,
   .hero-enter-copy,
-  .hero-enter-actions {
+  .hero-enter-actions,
+  .pill-slide-slot,
+  .pill-sub-slide-in,
+  .pill-hover-bounce {
     opacity: 1 !important;
     transform: none !important;
     transition: none !important;
@@ -1593,8 +1692,11 @@ html[data-reading-theme="dark"] mark[data-slp-highlight-id][data-slp-color="lave
   .matte-card:focus-within,
   .matte-img-zoom,
   .group:hover .matte-img-zoom,
-  .group:focus-within .matte-img-zoom {
+  .group:focus-within .matte-img-zoom,
+  .pill-hover-bounce:hover,
+  .pill-hover-bounce:active {
     transform: none !important;
+    animation: none !important;
   }
   *, *::before, *::after {
     transition-duration: 0.01ms !important;

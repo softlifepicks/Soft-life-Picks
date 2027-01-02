@@ -25,7 +25,6 @@ import {
   Search,
   SearchCheck,
   Shield,
-  Tag,
   Users,
   X,
 } from 'lucide-react';
@@ -92,7 +91,6 @@ export const ADMIN_NAV_ITEMS: AdminNavItem[] = [
   { id: 'blog', label: 'Blog Articles', group: 'content', icon: BookOpen, roles: ['super_admin', 'editor', 'author'] },
   { id: 'products', label: 'Products', group: 'content', icon: Package, roles: ['super_admin', 'editor'] },
   { id: 'categories', label: 'Categories', group: 'content', icon: FolderTree, roles: ['super_admin', 'editor'] },
-  { id: 'blog-categories', label: 'Blog Categories', group: 'content', icon: Tag, roles: ['super_admin', 'editor'] },
   { id: 'authors', label: 'Authors', group: 'content', icon: Users, roles: ['super_admin', 'editor'] },
   { id: 'media', label: 'Media Library', group: 'content', icon: ImageIcon, roles: ['super_admin', 'editor', 'author'] },
 
@@ -155,8 +153,11 @@ export function AdminShell({
     [role]
   );
 
+  const navSection: AdminSection =
+    activeSection === 'blog-categories' ? 'categories' : activeSection;
+
   const activeItem =
-    ADMIN_NAV_ITEMS.find((item) => item.id === activeSection) || visibleItems[0];
+    ADMIN_NAV_ITEMS.find((item) => item.id === navSection) || visibleItems[0];
 
   const groupedSections = useMemo(() => {
     return ADMIN_NAV_GROUPS.map((group) => {
@@ -167,7 +168,7 @@ export function AdminShell({
   }, [visibleItems, navBadges]);
 
   const activeGroup = groupedSections.find((g) =>
-    g.items.some((item) => item.id === activeSection)
+    g.items.some((item) => item.id === navSection)
   );
   const hasSiblingTabs = Boolean(activeGroup && activeGroup.items.length > 1);
   const headerRef = useRef<HTMLElement | null>(null);
@@ -303,7 +304,7 @@ export function AdminShell({
                   <div className="space-y-0.5">
                     {group.items.map((item) => {
                       const Icon = item.icon;
-                      const active = activeSection === item.id;
+                      const active = navSection === item.id;
                       const badgeCount = navBadges?.[item.id] ?? 0;
                       return (
                         <button
@@ -453,7 +454,7 @@ export function AdminShell({
           {activeGroup && activeGroup.items.length > 1 && (
             <div className="px-4 sm:px-6 border-t border-[#F4EEE7] flex items-center gap-1 overflow-x-auto no-scrollbar">
               {activeGroup.items.map((item) => {
-                const active = activeSection === item.id;
+                const active = navSection === item.id;
                 const badgeCount = navBadges?.[item.id] ?? 0;
                 return (
                   <button

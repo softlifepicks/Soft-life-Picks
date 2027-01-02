@@ -17,6 +17,7 @@ import {
   estimatePixelWidth,
 } from '../../lib/seoAdvancedTools';
 import { getArticleUrl } from '../../lib/seo';
+import { buildResponsiveImageAttrs } from '../../lib/responsiveImages';
 import type { Article, GlobalSettingsData } from '../../types/cms';
 
 interface SeoSerpSocialLabProps {
@@ -236,11 +237,16 @@ export function SeoSerpSocialLab({
               }`}
             >
               <div className="flex items-center gap-2.5 mb-2">
-                <img
-                  src="/assets/aistudio/SITE_FEVICON_85313967.png"
-                  alt=""
-                  className="w-7 h-7 rounded-full border border-[#EFE8E1] object-cover shrink-0"
-                />
+                <picture className="w-7 h-7 shrink-0 block">
+                  <source type="image/webp" srcSet="/assets/aistudio/SITE_FEVICON_85313967.webp" />
+                  <img
+                    src="/assets/aistudio/SITE_FEVICON_85313967.png"
+                    alt=""
+                    loading="lazy"
+                    decoding="async"
+                    className="w-7 h-7 rounded-full border border-[#EFE8E1] object-cover"
+                  />
+                </picture>
                 <div className="min-w-0 leading-tight">
                   <p className="text-[13px] text-[#202124] font-normal truncate">
                     {globalSettings.brandName}
@@ -307,13 +313,20 @@ export function SeoSerpSocialLab({
 
             <div className="rounded-xl border border-[#DFD5CA] overflow-hidden bg-[#FAF7F4]">
               <div className="aspect-[1200/630] bg-[#EFE8E1] relative overflow-hidden">
-                {displayImage ? (
-                  <img
-                    src={displayImage}
-                    alt={featuredImageAlt || displayTitle}
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
+                {displayImage ? (() => {
+                  const imgAttrs = buildResponsiveImageAttrs(displayImage, '(max-width: 640px) 100vw, 560px');
+                  return (
+                    <img
+                      src={imgAttrs.src}
+                      srcSet={imgAttrs.srcSet}
+                      sizes={imgAttrs.sizes}
+                      alt={featuredImageAlt || displayTitle}
+                      loading="lazy"
+                      decoding="async"
+                      className="w-full h-full object-cover"
+                    />
+                  );
+                })() : (
                   <div className="w-full h-full flex items-center justify-center text-xs text-[#7B736C]">
                     No Open Graph or featured image set
                   </div>

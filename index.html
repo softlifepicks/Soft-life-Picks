@@ -29,19 +29,20 @@
     />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="SoftLifePicks" />
-    <meta property="og:image" content="https://softlifepicks.com/src/assets/images/hero_softlife_flatlay_1797396276947.jpg" />
+    <meta property="og:image" content="https://softlifepicks.com/src/assets/images/hero_softlife_flatlay_1797396276947.webp" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="SoftLifePicks – Soft, Simple Picks for a Beautiful Life" />
     <meta
       name="twitter:description"
       content="Discover thoughtfully selected beauty, fashion, and home decor product reviews to make everyday living a little more beautiful."
     />
-    <meta name="twitter:image" content="https://softlifepicks.com/src/assets/images/hero_softlife_flatlay_1797396276947.jpg" />
+    <meta name="twitter:image" content="https://softlifepicks.com/src/assets/images/hero_softlife_flatlay_1797396276947.webp" />
     <link rel="alternate" type="text/plain" href="/llms.txt" title="LLMs.txt" />
     <link rel="dns-prefetch" href="https://fonts.googleapis.com" />
     <link rel="dns-prefetch" href="https://fonts.gstatic.com" />
     <link rel="dns-prefetch" href="https://firestore.googleapis.com" />
     <link rel="dns-prefetch" href="https://images.unsplash.com" />
+    <link rel="dns-prefetch" href="https://images.pexels.com" />
     <link rel="dns-prefetch" href="https://www.googletagmanager.com" />
     <link rel="dns-prefetch" href="https://www.google-analytics.com" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -49,15 +50,24 @@
     <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin />
     <link rel="preconnect" href="https://images.unsplash.com" crossorigin />
     <link rel="preconnect" href="https://www.googletagmanager.com" crossorigin />
-    <link
-      rel="preload"
-      as="image"
-      type="image/webp"
-      href="/src/assets/images/hero_softlife_flatlay_1797396276947.webp"
-      imagesrcset="/src/assets/images/hero_softlife_flatlay_1797396276947-760w.webp 760w, /src/assets/images/hero_softlife_flatlay_1797396276947.webp 1200w"
-      imagesizes="(max-width: 1024px) 100vw, 560px"
-      fetchpriority="high"
-    />
+    <script>
+      (function () {
+        if (window.location.pathname === '/') {
+          var l = document.createElement('link');
+          l.rel = 'preload';
+          l.as = 'image';
+          l.type = 'image/webp';
+          l.href = '/src/assets/images/hero_softlife_flatlay_1797396276947.webp';
+          l.setAttribute(
+            'imagesrcset',
+            '/src/assets/images/hero_softlife_flatlay_1797396276947-480w.webp 480w, /src/assets/images/hero_softlife_flatlay_1797396276947-760w.webp 760w, /src/assets/images/hero_softlife_flatlay_1797396276947.webp 1200w'
+          );
+          l.setAttribute('imagesizes', '(max-width: 1024px) 100vw, 560px');
+          l.setAttribute('fetchpriority', 'high');
+          document.head.appendChild(l);
+        }
+      })();
+    </script>
     <link
       rel="preload"
       as="style"
@@ -96,10 +106,17 @@
         } catch (e) {}
       })();
     </script>
+    <style>
+      #slp-boot-shell{min-height:100vh;background:#FCF9F4;color:#34312F;font-family:Georgia,'Times New Roman',serif}
+      #slp-boot-shell .slp-boot-hdr{height:64px;border-bottom:1px solid #EAE1D8;display:flex;align-items:center;padding:0 1.5rem}
+      #slp-boot-shell .slp-boot-brand{font-size:1.25rem;font-weight:600;letter-spacing:-0.01em}
+      html.dark #slp-boot-shell{background:#1A1614;color:#F3ECE6}
+      html.dark #slp-boot-shell .slp-boot-hdr{border-bottom-color:#2E2824}
+    </style>
   </head>
   <body class="bg-[#FFFDFC] text-[#34312F] antialiased selection:bg-[#F4E8E5] selection:text-[#34312F]">
     <noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-MW5JT6Z8" height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
-    <div id="root"></div>
+    <div id="root"><div id="slp-boot-shell" aria-hidden="true"><div class="slp-boot-hdr"><span class="slp-boot-brand">SoftLifePicks</span></div></div></div>
     <noscript>
       <p style="font-family:Georgia,serif;padding:2rem;text-align:center;color:#34312F;">
         SoftLifePicks – Curated beauty, fashion, and home decor reviews. Please enable JavaScript for the full interactive experience.

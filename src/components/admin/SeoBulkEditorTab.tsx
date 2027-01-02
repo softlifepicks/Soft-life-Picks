@@ -19,6 +19,7 @@ import {
   type FlaggedReviewTarget,
   type SeoAutoFixProposal,
 } from '../../lib/seoAutoFix';
+import { buildResponsiveImageAttrs } from '../../lib/responsiveImages';
 import type { Article, Category, GlobalSettingsData, Product } from '../../types/cms';
 
 interface SeoBulkEditorTabProps {
@@ -602,13 +603,20 @@ export function SeoBulkEditorTab({
                       <td className="py-3 px-3 max-w-[220px]">
                         {target.kind === 'alt_text' ? (
                           <div className="flex items-start gap-2">
-                            {target.previewImageUrl ? (
-                              <img
-                                src={target.previewImageUrl}
-                                alt=""
-                                className="w-12 h-12 rounded-lg object-cover border border-[#EAE1D8] shrink-0 bg-[#FAF7F4]"
-                              />
-                            ) : (
+                            {target.previewImageUrl ? (() => {
+                              const imgAttrs = buildResponsiveImageAttrs(target.previewImageUrl, '48px', [96, 192]);
+                              return (
+                                <img
+                                  src={imgAttrs.src}
+                                  srcSet={imgAttrs.srcSet}
+                                  sizes={imgAttrs.sizes}
+                                  alt=""
+                                  loading="lazy"
+                                  decoding="async"
+                                  className="w-12 h-12 rounded-lg object-cover border border-[#EAE1D8] shrink-0 bg-[#FAF7F4]"
+                                />
+                              );
+                            })() : (
                               <div className="w-12 h-12 rounded-lg border border-[#EAE1D8] bg-[#FAF7F4] flex items-center justify-center shrink-0">
                                 <ImageIcon className="w-4 h-4 text-[#9A9189]" />
                               </div>

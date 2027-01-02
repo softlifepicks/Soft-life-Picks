@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { auth } from '../../lib/firebase';
 import { makeId, saveMediaItem } from '../../lib/cmsService';
+import { buildResponsiveImageAttrs } from '../../lib/responsiveImages';
 import {
   IMAGE_FILE_INPUT_ACCEPT,
   inferImageMimeType,
@@ -487,12 +488,21 @@ export function RichTextEditor({
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;');
+    const responsive = buildResponsiveImageAttrs(url, '(max-width: 768px) 100vw, 760px');
+    const srcAttr = responsive.src.replace(/"/g, '&quot;');
+    const srcSetAttr = responsive.srcSet
+      ? ` srcset="${responsive.srcSet.replace(/"/g, '&quot;')}"`
+      : '';
+    const sizesAttr = responsive.sizes
+      ? ` sizes="${responsive.sizes.replace(/"/g, '&quot;')}"`
+      : '';
+    const imgMarkup = `<img src="${srcAttr}"${srcSetAttr}${sizesAttr} alt="${safeAlt}" loading="lazy" decoding="async" />`;
     if (cleanCaption) {
       insertHtmlAtCursor(
-        `<figure><img src="${url}" alt="${safeAlt}" /><figcaption>${cleanCaption}</figcaption></figure><p><br></p>`
+        `<figure>${imgMarkup}<figcaption>${cleanCaption}</figcaption></figure><p><br></p>`
       );
     } else {
-      insertHtmlAtCursor(`<p><img src="${url}" alt="${safeAlt}" /></p><p><br></p>`);
+      insertHtmlAtCursor(`<p>${imgMarkup}</p><p><br></p>`);
     }
     setImageUrl('');
     setImageAlt('');
@@ -1167,12 +1177,21 @@ export function RichTextEditor({
                     title={`Insert ${m.filename}`}
                     className="w-10 h-10 rounded-lg overflow-hidden border border-[#DFD5CA] hover:border-[#A56572] shrink-0 bg-white cursor-pointer"
                   >
-                    <img
-                      src={m.url}
-                      alt={m.altText}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
+                    {(() => {
+                      const imgAttrs = buildResponsiveImageAttrs(m.url, '40px', [80, 160]);
+                      return (
+                        <img
+                          src={imgAttrs.src}
+                          srcSet={imgAttrs.srcSet}
+                          sizes={imgAttrs.sizes}
+                          alt={m.altText}
+                          loading="lazy"
+                          decoding="async"
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                      );
+                    })()}
                   </button>
                 ))}
               </div>

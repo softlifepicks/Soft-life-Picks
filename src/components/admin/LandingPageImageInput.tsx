@@ -4,6 +4,7 @@ import { useAuth } from '../../context/AuthContext';
 import { makeId, saveMediaItem } from '../../lib/cmsService';
 import { uploadImageFile } from '../../lib/mediaUpload';
 import { isSafeHttpUrl } from '../../lib/seo';
+import { buildResponsiveImageAttrs } from '../../lib/responsiveImages';
 import type { MediaItem } from '../../types/cms';
 
 interface LandingPageImageInputProps {
@@ -124,13 +125,20 @@ export function LandingPageImageInput({
       </div>
 
       <div className="flex items-start gap-3">
-        {validPreview && (
-          <img
-            src={imageUrl}
-            alt={imageAlt || label}
-            className="w-16 h-12 rounded-lg object-cover border border-[#EAE1D8] shrink-0 bg-[#FAF7F4]"
-          />
-        )}
+        {validPreview && (() => {
+          const imgAttrs = buildResponsiveImageAttrs(imageUrl, '64px', [128, 256]);
+          return (
+            <img
+              src={imgAttrs.src}
+              srcSet={imgAttrs.srcSet}
+              sizes={imgAttrs.sizes}
+              alt={imageAlt || label}
+              loading="lazy"
+              decoding="async"
+              className="w-16 h-12 rounded-lg object-cover border border-[#EAE1D8] shrink-0 bg-[#FAF7F4]"
+            />
+          );
+        })()}
         <div className="flex-1 space-y-1.5">
           <input
             type="text"
@@ -203,11 +211,20 @@ export function LandingPageImageInput({
                     className="group text-left rounded-xl overflow-hidden border border-[#EAE1D8] hover:border-[#A56572] bg-white transition-colors cursor-pointer"
                   >
                     <div className="aspect-square bg-[#FAF7F4] overflow-hidden">
-                      <img
-                        src={item.url}
-                        alt={item.altText || item.filename}
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform"
-                      />
+                      {(() => {
+                        const imgAttrs = buildResponsiveImageAttrs(item.url, '(max-width: 640px) 50vw, 160px', [160, 320, 480]);
+                        return (
+                          <img
+                            src={imgAttrs.src}
+                            srcSet={imgAttrs.srcSet}
+                            sizes={imgAttrs.sizes}
+                            alt={item.altText || item.filename}
+                            loading="lazy"
+                            decoding="async"
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                          />
+                        );
+                      })()}
                     </div>
                     <div className="px-2 py-1.5 text-[10px] text-[#5E5751] truncate">
                       {item.filename}

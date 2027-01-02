@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { auth } from '../../lib/firebase';
 import { makeId, saveMediaItem } from '../../lib/cmsService';
+import { buildResponsiveImageAttrs } from '../../lib/responsiveImages';
 
 export interface UnsplashPhotoResult {
   id: string;
@@ -364,11 +365,19 @@ export function UnsplashImagePickerModal({
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
               <div className="lg:col-span-7 space-y-2">
                 <div className="rounded-xl overflow-hidden bg-[#FAF7F4] border border-[#EAE1D8] aspect-[4/3]">
-                  <img
-                    src={selected.previewUrl}
-                    alt={editAlt || selected.alt}
-                    className="w-full h-full object-cover"
-                  />
+                  {(() => {
+                    const imgAttrs = buildResponsiveImageAttrs(selected.previewUrl, '(max-width: 1024px) 100vw, 540px', [480, 760, 1080]);
+                    return (
+                      <img
+                        src={imgAttrs.src}
+                        srcSet={imgAttrs.srcSet}
+                        sizes={imgAttrs.sizes}
+                        alt={editAlt || selected.alt}
+                        decoding="async"
+                        className="w-full h-full object-cover"
+                      />
+                    );
+                  })()}
                 </div>
                 <div className="flex items-center justify-between text-[11px] text-[#7B736C]">
                   <span>
@@ -495,12 +504,20 @@ export function UnsplashImagePickerModal({
                     className="group relative rounded-xl overflow-hidden border border-[#EAE1D8] bg-[#FAF7F4] aspect-[4/3] cursor-pointer"
                     onClick={() => handleSelectPhoto(photo)}
                   >
-                    <img
-                      src={photo.thumbUrl}
-                      alt={photo.alt}
-                      loading="lazy"
-                      className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-                    />
+                    {(() => {
+                      const imgAttrs = buildResponsiveImageAttrs(photo.thumbUrl, '(max-width: 640px) 50vw, 280px', [280, 480, 640]);
+                      return (
+                        <img
+                          src={imgAttrs.src}
+                          srcSet={imgAttrs.srcSet}
+                          sizes={imgAttrs.sizes}
+                          alt={photo.alt}
+                          loading="lazy"
+                          decoding="async"
+                          className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                        />
+                      );
+                    })()}
                     <div className="absolute inset-0 bg-gradient-to-t from-black/65 via-black/10 to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex flex-col justify-between p-2.5">
                       <div className="flex justify-end">
                         <button

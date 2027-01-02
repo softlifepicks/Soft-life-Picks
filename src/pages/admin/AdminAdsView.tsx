@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { buildResponsiveImageAttrs } from '../../lib/responsiveImages';
 import {
   BarChart,
   Bar,
@@ -824,14 +825,21 @@ export function AdminAdsView({
                     className="bg-white border border-[#E5DBD1] rounded-2xl p-4 sm:p-5 flex flex-col md:flex-row md:items-center gap-4"
                   >
                     <div className="w-full md:w-28 aspect-[16/10] rounded-xl bg-[#F2EAE2] overflow-hidden shrink-0 border border-[#EAE1D6]">
-                      {c.desktopImageUrl || c.mobileImageUrl ? (
-                        <img
-                          src={c.desktopImageUrl || c.mobileImageUrl}
-                          alt={c.imageAlt || c.name}
-                          className="w-full h-full object-cover"
-                          referrerPolicy="no-referrer"
-                        />
-                      ) : (
+                      {c.desktopImageUrl || c.mobileImageUrl ? (() => {
+                        const imgAttrs = buildResponsiveImageAttrs(c.desktopImageUrl || c.mobileImageUrl || '', '(max-width: 768px) 100vw, 112px');
+                        return (
+                          <img
+                            src={imgAttrs.src}
+                            srcSet={imgAttrs.srcSet}
+                            sizes={imgAttrs.sizes}
+                            alt={c.imageAlt || c.name}
+                            loading="lazy"
+                            decoding="async"
+                            className="w-full h-full object-cover"
+                            referrerPolicy="no-referrer"
+                          />
+                        );
+                      })() : (
                         <div className="w-full h-full flex items-center justify-center text-[10px] text-[#8A8078]">
                           Native Copy
                         </div>
@@ -1030,12 +1038,21 @@ export function AdminAdsView({
               {creatives.map((cr) => (
                 <div key={cr.id} className="bg-white border border-[#E5DBD1] rounded-2xl overflow-hidden flex flex-col">
                   <div className="aspect-[16/10] bg-[#F2EAE2] overflow-hidden">
-                    <img
-                      src={cr.imageUrl}
-                      alt={cr.altText || cr.title}
-                      className="w-full h-full object-cover"
-                      referrerPolicy="no-referrer"
-                    />
+                    {(() => {
+                      const imgAttrs = buildResponsiveImageAttrs(cr.imageUrl, '(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw');
+                      return (
+                        <img
+                          src={imgAttrs.src}
+                          srcSet={imgAttrs.srcSet}
+                          sizes={imgAttrs.sizes}
+                          alt={cr.altText || cr.title}
+                          loading="lazy"
+                          decoding="async"
+                          className="w-full h-full object-cover"
+                          referrerPolicy="no-referrer"
+                        />
+                      );
+                    })()}
                   </div>
                   <div className="p-4 flex-1 flex flex-col justify-between gap-3">
                     <div>

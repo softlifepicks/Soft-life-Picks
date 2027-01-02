@@ -67,7 +67,7 @@ export function WriterOfTheMonthCard() {
     <section
       id="writer-of-the-month"
       aria-label="Writer of the Month"
-      className="max-w-6xl mx-auto px-5 sm:px-8 py-12 sm:py-16"
+      className="cv-auto max-w-6xl mx-auto px-5 sm:px-8 py-12 sm:py-16"
     >
       <ScrollReveal>
         <div className="flex flex-wrap items-end justify-between gap-4 mb-7">

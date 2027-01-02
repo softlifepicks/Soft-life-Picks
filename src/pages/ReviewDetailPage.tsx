@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, Bookmark, Check, Link2, MessageCircle, Star, Store } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Bookmark, Check, Link2, Maximize2, MessageCircle, Star, Store } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useSiteData } from '../context/SiteDataContext';
 import { useWishlist } from '../context/WishlistContext';
@@ -58,7 +58,7 @@ import { ReviewFaqAccordion } from '../components/ReviewFaqAccordion';
 import { ReviewStickyBuyBar } from '../components/ReviewStickyBuyBar';
 import { EditorialImage } from '../components/EditorialImage';
 import { AffiliateButton } from '../components/AffiliateButton';
-import { AuthorProfileCard } from '../components/AuthorProfileCard';
+import { AuthorBioBox } from '../components/AuthorBioBox';
 import { YouMayAlsoLikeSection } from '../components/YouMayAlsoLikeSection';
 import {
   RelatedBlogGuidesSection,
@@ -66,13 +66,28 @@ import {
 } from '../components/RelatedBlogGuidesSection';
 import { ProductCard } from '../components/ProductCard';
 import { NewsletterSection } from '../components/NewsletterSection';
-import { ArticleCommentsSection, type QaSummarySnapshot } from '../components/ArticleCommentsSection';
+import type { QaSummarySnapshot } from '../components/ArticleCommentsSection';
 import {
   ArticleHighlighterOverlay,
   SavedPassagesRailCard,
 } from '../components/ArticleHighlighter';
-import { HighlightCitationModal } from '../components/HighlightCitationModal';
 import type { CitationHighlightContext } from '../lib/highlightCitation';
+
+const ArticleCommentsSection = lazy(() =>
+  import('../components/ArticleCommentsSection').then((m) => ({
+    default: m.ArticleCommentsSection,
+  }))
+);
+const HighlightCitationModal = lazy(() =>
+  import('../components/HighlightCitationModal').then((m) => ({
+    default: m.HighlightCitationModal,
+  }))
+);
+const ReaderModeOverlay = lazy(() =>
+  import('../components/ReaderModeOverlay').then((m) => ({
+    default: m.ReaderModeOverlay,
+  }))
+);
 
 const CATEGORY_LABELS: Record<string, string> = {
   beauty: 'Beauty',
@@ -172,8 +187,17 @@ export function ReviewDetailPage() {
     activeSectionId: null,
   });
   const [qaSummary, setQaSummary] = useState<QaSummarySnapshot | null>(null);
+  const [readerModeOpen, setReaderModeOpen] = useState(false);
   const articleRef = useRef<HTMLElement>(null);
   const showcaseRef = useRef<HTMLElement>(null);
+  const readerModeButtonRef = useRef<HTMLButtonElement>(null);
+
+  const handleCloseReaderMode = useCallback(() => {
+    setReaderModeOpen(false);
+    window.requestAnimationFrame(() => {
+      readerModeButtonRef.current?.focus({ preventScroll: true });
+    });
+  }, []);
 
   useEffect(() => {
     const syncPace = () => setReadingPace(loadReadingPace());
@@ -189,6 +213,7 @@ export function ReviewDetailPage() {
   useEffect(() => {
     setReadingProgress({ ratio: 0, percent: 0, activeSectionId: null });
     setQaSummary(null);
+    setReaderModeOpen(false);
   }, [slug]);
 
   const publishedArticle = articles.find((a) => a.slug === slug);
@@ -452,7 +477,10 @@ export function ReviewDetailPage() {
     const organizationId = `${origin}/#organization`;
     const articleId = `${canonical}#article`;
     const breadcrumbId = `${canonical}#breadcrumb`;
-    const faqSchema = buildFaqPageSchema(effectiveFaqs, canonical);
+    const hasAuthoredFaqs = Boolean(
+      article.faqs?.some((f) => (f.question || '').trim() && (f.answer || '').trim())
+    );
+    const faqSchema = hasAuthoredFaqs ? buildFaqPageSchema(effectiveFaqs, canonical) : null;
 
     const readingStats = getReadingTimeStats(article);
     const resolvedOgImage = resolveAbsoluteUrl(
@@ -1088,6 +1116,19 @@ export function ReviewDetailPage() {
               progressRatio={readingProgress.ratio}
               sectionCount={majorSectionCount}
             />
+            <span aria-hidden="true">·</span>
+            <button
+              ref={readerModeButtonRef}
+              type="button"
+              onClick={() => setReaderModeOpen(true)}
+              aria-haspopup="dialog"
+              aria-expanded={readerModeOpen}
+              title="Open distraction-free full-screen reader mode"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-[#EAE1D8] bg-[#FFFDFA] hover:border-[#A56572] text-[11px] font-medium text-[#5E5751] hover:text-[#A56572] transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Maximize2 className="w-3 h-3" strokeWidth={1.9} aria-hidden="true" />
+              <span>Reader Mode</span>
+            </button>
           </div>
 
           <h1 className="font-serif text-3xl sm:text-5xl font-semibold text-[#34312F] leading-[1.13] text-balance mb-4">
@@ -1541,16 +1582,17 @@ export function ReviewDetailPage() {
             {/* Mobile Saved Passages (placed directly before Author section) */}
             <div className="lg:hidden">{savedPassagesCard}</div>
 
-            {/* Author Profile Card */}
+            {/* Author Bio Box */}
             {directoryAuthor && (
-              <AuthorProfileCard
+              <AuthorBioBox
                 author={directoryAuthor}
-                variant="editorial"
                 showDirectoryLink={authorsDirectory.length > 0}
                 bioOverride={article.authorBio}
                 avatarOverride={article.authorAvatar}
                 nameOverride={article.authorName}
                 excludeArticleId={article.id}
+                excludeArticleSlug={article.slug}
+                preferReviews={isReview}
               />
             )}
 
@@ -1627,15 +1669,21 @@ export function ReviewDetailPage() {
               </nav>
             )}
 
-            <ArticleCommentsSection
-              articleId={article.id}
-              articleSlug={article.slug}
-              articleTitle={article.title}
-              articleAuthorId={article.authorId}
-              articleAuthorName={directoryAuthor?.displayName || article.authorName}
-              isReview={isProductReviewArticle(article)}
-              onSummaryChange={handleQaSummaryChange}
-            />
+            <Suspense
+              fallback={
+                <div className="h-48 rounded-3xl bg-[#F8F4F0] border border-[#E7DFD7] animate-pulse" aria-hidden="true" />
+              }
+            >
+              <ArticleCommentsSection
+                articleId={article.id}
+                articleSlug={article.slug}
+                articleTitle={article.title}
+                articleAuthorId={article.authorId}
+                articleAuthorName={directoryAuthor?.displayName || article.authorName}
+                isReview={isProductReviewArticle(article)}
+                onSummaryChange={handleQaSummaryChange}
+              />
+            </Suspense>
           </article>
 
           {/* Right Sticky Rail */}
@@ -1891,39 +1939,61 @@ export function ReviewDetailPage() {
         onRemoveHighlight={handleRemoveHighlight}
         onShareHighlight={setCitationHighlight}
       />
-      <HighlightCitationModal
-        context={
-          citationHighlight
-            ? {
-                highlight: citationHighlight,
-                articleTitle: article.title,
-                articleUrl: `${typeof window !== 'undefined' ? window.location.origin : ''}${getArticleUrl(
-                  article
-                )}${
-                  citationHighlight.sectionId
-                    ? `#${encodeURIComponent(citationHighlight.sectionId)}`
-                    : ''
-                }`,
-                brandName: globalSettings.brandName?.trim() || 'SoftLifePicks',
-                categoryName,
-                authorName:
-                  directoryAuthor?.displayName ||
-                  article.authorName?.trim() ||
-                  `${globalSettings.brandName?.trim() || 'SoftLifePicks'} Editorial`,
-                publishedDateIso: article.publishedAt || undefined,
-              }
-            : null
-        }
-        onClose={() => setCitationHighlight(null)}
-      />
-      {isReview && amazonUrl && (
+      {citationHighlight && (
+        <Suspense fallback={null}>
+          <HighlightCitationModal
+            context={{
+              highlight: citationHighlight,
+              articleTitle: article.title,
+              articleUrl: `${typeof window !== 'undefined' ? window.location.origin : ''}${getArticleUrl(
+                article
+              )}${
+                citationHighlight.sectionId
+                  ? `#${encodeURIComponent(citationHighlight.sectionId)}`
+                  : ''
+              }`,
+              brandName: globalSettings.brandName?.trim() || 'SoftLifePicks',
+              categoryName,
+              authorName:
+                directoryAuthor?.displayName ||
+                article.authorName?.trim() ||
+                `${globalSettings.brandName?.trim() || 'SoftLifePicks'} Editorial`,
+              publishedDateIso: article.publishedAt || undefined,
+            }}
+            onClose={() => setCitationHighlight(null)}
+          />
+        </Suspense>
+      )}
+      {readerModeOpen && (
+        <Suspense fallback={null}>
+          <ReaderModeOverlay
+            article={article}
+            sanitizedHtml={safeContentHtml}
+            categoryName={categoryName}
+            subcategoryName={subcategoryName}
+            authorName={directoryAuthor?.displayName || article.authorName}
+            publishedAt={article.publishedAt}
+            updatedAt={lastUpdatedDate}
+            readingMinutes={pacedReadingMinutes}
+            wordCount={readingStats.wordCount}
+            heroImage={activeMainImage}
+            heroAlt={resolveFeaturedImageAlt(
+              article.featuredImageAlt,
+              activeMainImage,
+              isReview ? productDisplayName : article.title
+            )}
+            isReview={isReview}
+            onClose={handleCloseReaderMode}
+          />
+        </Suspense>
+      )}
+      {isReview && amazonUrl && !readerModeOpen && (
         <ReviewStickyBuyBar
           targetRef={showcaseRef}
           resetKey={article.slug}
           productName={productDisplayName}
           brandName={brandName}
           price={linkedProduct?.price}
-          rating={article.productRating ?? linkedProduct?.rating}
           imageUrl={linkedProduct?.image || activeMainImage}
           amazonUrl={amazonUrl}
           affiliateLinkId={affiliateLinkId}

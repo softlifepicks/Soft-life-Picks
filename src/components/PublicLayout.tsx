@@ -1,11 +1,12 @@
 import React, { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
-import { Bookmark, Menu, Search, X } from 'lucide-react';
+import { Bookmark, ChevronDown, Menu, Search, X } from 'lucide-react';
 import { useSiteData } from '../context/SiteDataContext';
 import { useWishlist } from '../context/WishlistContext';
 import { useQuickView } from '../context/QuickViewContext';
 import { smoothScrollToTop } from '../lib/smoothScroll';
 import { prefetchRoute } from '../lib/routePrefetch';
+import { buildResponsiveImageAttrs } from '../lib/responsiveImages';
 import { ScrollToTopButton } from './ScrollToTopButton';
 import { ThemeToggleButton } from './ThemeToggleButton';
 import { AdSlot } from './ads/AdSlot';
@@ -48,6 +49,7 @@ export function PublicLayout({ children }: { children: React.ReactNode }) {
   const [hasOpenedWishlist, setHasOpenedWishlist] = useState(false);
   const [hasOpenedQuickView, setHasOpenedQuickView] = useState(false);
   const [bannerDismissed, setBannerDismissed] = useState(false);
+  const [moreNavOpen, setMoreNavOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const location = useLocation();
 
@@ -83,6 +85,7 @@ export function PublicLayout({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     setMobileMenuOpen(false);
     setSearchOpen(false);
+    setMoreNavOpen(false);
   }, [location.pathname]);
 
   // Global Cmd/Ctrl+K and '/' keyboard shortcuts for instant search
@@ -112,6 +115,20 @@ export function PublicLayout({ children }: { children: React.ReactNode }) {
     [categories]
   );
 
+  const primaryCategories = useMemo(() => topCategories.slice(0, 5), [topCategories]);
+  const overflowCategories = useMemo(() => topCategories.slice(5), [topCategories]);
+
+  const desktopNavLinks = useMemo(() => {
+    const catLinks = primaryCategories.map((c) => ({ to: `/${c.slug}`, label: c.name }));
+    return [
+      CORE_NAV_LINKS[0],
+      ...catLinks,
+      CORE_NAV_LINKS[1],
+      CORE_NAV_LINKS[2],
+      CORE_NAV_LINKS[3],
+    ];
+  }, [primaryCategories]);
+
   const navLinks = useMemo(() => {
     const catLinks = topCategories.map((c) => ({ to: `/${c.slug}`, label: c.name }));
     return [
@@ -132,6 +149,12 @@ export function PublicLayout({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#FCF9F4] text-[#34312F]">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[120] focus:px-4 focus:py-2 focus:rounded-full focus:bg-[#34312F] focus:text-white focus:text-sm focus:font-medium focus:shadow-lg"
+      >
+        Skip to main content
+      </a>
       {homepageSettings.promoBannerEnabled && !bannerDismissed && homepageSettings.promoBannerText && (
         <div className="bg-[#F4ECE7] text-[#34312F] text-xs py-2 px-4 flex items-center justify-center relative border-b border-[#E8DDD4]">
           <span className="truncate max-w-2xl text-center">{homepageSettings.promoBannerText}</span>
@@ -160,24 +183,29 @@ export function PublicLayout({ children }: { children: React.ReactNode }) {
             onClick={handleLogoClick}
             className="font-serif text-2xl sm:text-[1.7rem] font-semibold tracking-tight text-[#34312F] whitespace-nowrap shrink-0 flex items-center gap-2.5"
           >
-            {globalSettings.logoUrl ? (
-              <img
-                src={globalSettings.logoUrl}
-                alt={globalSettings.brandName}
-                decoding="async"
-                className="h-8 w-auto object-contain"
-                referrerPolicy="no-referrer"
-              />
-            ) : null}
+            {globalSettings.logoUrl ? (() => {
+              const logoAttrs = buildResponsiveImageAttrs(globalSettings.logoUrl, '160px', [160, 320]);
+              return (
+                <img
+                  src={logoAttrs.src}
+                  srcSet={logoAttrs.srcSet}
+                  sizes={logoAttrs.sizes}
+                  alt={globalSettings.brandName}
+                  decoding="async"
+                  className="h-8 w-auto object-contain"
+                  referrerPolicy="no-referrer"
+                />
+              );
+            })() : null}
             <BrandWordmark brandName={globalSettings.brandName} />
           </Link>
 
           {/* Desktop Navigation */}
           <nav
-            className="hidden md:flex items-center gap-6 text-sm font-medium text-[#5E5751] overflow-x-auto scroll-smooth"
+            className="hidden md:flex items-center gap-6 text-sm font-medium text-[#5E5751]"
             aria-label="Main navigation"
           >
-            {navLinks.map((item) => (
+            {desktopNavLinks.map((item) => (
               <NavLink
                 key={item.to}
                 to={item.to}
@@ -196,6 +224,49 @@ export function PublicLayout({ children }: { children: React.ReactNode }) {
                 {item.label}
               </NavLink>
             ))}
+            {overflowCategories.length > 0 && (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setMoreNavOpen((v) => !v)}
+                  aria-expanded={moreNavOpen}
+                  aria-haspopup="menu"
+                  className="inline-flex items-center gap-1 whitespace-nowrap shrink-0 py-1.5 text-[#5E5751] hover:text-[#34312F] transition-colors cursor-pointer"
+                >
+                  <span>More</span>
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 transition-transform duration-200 ${moreNavOpen ? 'rotate-180' : ''}`}
+                    aria-hidden="true"
+                  />
+                </button>
+                {moreNavOpen && (
+                  <div
+                    role="menu"
+                    className="dropdown-panel-transition absolute left-0 top-full mt-2 min-w-[180px] rounded-2xl bg-[#FFFDFA] border border-[#E8DDD4] py-2 matte-shadow-sm z-50"
+                  >
+                    {overflowCategories.map((cat) => (
+                      <NavLink
+                        key={cat.id}
+                        role="menuitem"
+                        to={`/${cat.slug}`}
+                        onMouseEnter={() => prefetchRoute(`/${cat.slug}`)}
+                        onFocus={() => prefetchRoute(`/${cat.slug}`)}
+                        onClick={() => setMoreNavOpen(false)}
+                        className={({ isActive }) =>
+                          `block px-4 py-2 text-sm transition-colors ${
+                            isActive
+                              ? 'bg-[#F4E8E5] text-[#34312F] font-medium'
+                              : 'text-[#5E5751] hover:bg-[#FAF7F4] hover:text-[#34312F]'
+                          }`
+                        }
+                      >
+                        {cat.name}
+                      </NavLink>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </nav>
 
           {/* Wishlist + Search + Mobile Menu */}
@@ -299,7 +370,7 @@ export function PublicLayout({ children }: { children: React.ReactNode }) {
         </div>
       </header>
 
-      <main key={location.pathname} className="flex-1 page-transition">
+      <main id="main-content" tabIndex={-1} key={location.pathname} className="flex-1 page-transition focus:outline-none">
         {children}
       </main>
 
@@ -332,27 +403,52 @@ export function PublicLayout({ children }: { children: React.ReactNode }) {
                   </Link>
                 </li>
                 <li>
-                  <Link to="/blog" className="hover:text-[#A56572] transition-colors">
+                  <Link
+                    to="/blog"
+                    onMouseEnter={() => prefetchRoute('/blog')}
+                    onFocus={() => prefetchRoute('/blog')}
+                    className="hover:text-[#A56572] transition-colors"
+                  >
                     Editorial Blog
                   </Link>
                 </li>
                 <li>
-                  <Link to="/reviews" className="hover:text-[#A56572] transition-colors">
+                  <Link
+                    to="/reviews"
+                    onMouseEnter={() => prefetchRoute('/reviews')}
+                    onFocus={() => prefetchRoute('/reviews')}
+                    className="hover:text-[#A56572] transition-colors"
+                  >
                     All Reviews
                   </Link>
                 </li>
                 <li>
-                  <Link to="/authors" className="hover:text-[#A56572] transition-colors">
+                  <Link
+                    to="/authors"
+                    onMouseEnter={() => prefetchRoute('/authors')}
+                    onFocus={() => prefetchRoute('/authors')}
+                    className="hover:text-[#A56572] transition-colors"
+                  >
                     Authors
                   </Link>
                 </li>
                 <li>
-                  <Link to="/about" className="hover:text-[#A56572] transition-colors">
+                  <Link
+                    to="/about"
+                    onMouseEnter={() => prefetchRoute('/about')}
+                    onFocus={() => prefetchRoute('/about')}
+                    className="hover:text-[#A56572] transition-colors"
+                  >
                     About Us
                   </Link>
                 </li>
                 <li>
-                  <Link to="/contact" className="hover:text-[#A56572] transition-colors">
+                  <Link
+                    to="/contact"
+                    onMouseEnter={() => prefetchRoute('/contact')}
+                    onFocus={() => prefetchRoute('/contact')}
+                    className="hover:text-[#A56572] transition-colors"
+                  >
                     Contact
                   </Link>
                 </li>
@@ -366,13 +462,23 @@ export function PublicLayout({ children }: { children: React.ReactNode }) {
               <ul className="space-y-2.5 text-sm text-[#4A4643]">
                 {topCategories.slice(0, 5).map((cat) => (
                   <li key={cat.id}>
-                    <Link to={`/${cat.slug}`} className="hover:text-[#A56572] transition-colors">
+                    <Link
+                      to={`/${cat.slug}`}
+                      onMouseEnter={() => prefetchRoute(`/${cat.slug}`)}
+                      onFocus={() => prefetchRoute(`/${cat.slug}`)}
+                      className="hover:text-[#A56572] transition-colors"
+                    >
                       {cat.name}
                     </Link>
                   </li>
                 ))}
                 <li>
-                  <Link to="/search" className="hover:text-[#A56572] transition-colors">
+                  <Link
+                    to="/search"
+                    onMouseEnter={() => prefetchRoute('/search')}
+                    onFocus={() => prefetchRoute('/search')}
+                    className="hover:text-[#A56572] transition-colors"
+                  >
                     Search Picks
                   </Link>
                 </li>

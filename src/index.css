@@ -603,6 +603,20 @@ html.dark .badge-pulse-rose {
   height: auto;
 }
 
+.editorial-prose a:has(> img) {
+  display: block;
+  text-decoration: none;
+  border-radius: 0.75rem;
+}
+
+.editorial-prose a:has(> img) img {
+  transition: opacity 220ms ease;
+}
+
+.editorial-prose a:has(> img):hover img {
+  opacity: 0.94;
+}
+
 .editorial-prose figure {
   margin: 1.75rem 0;
 }

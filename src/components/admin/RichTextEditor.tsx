@@ -107,6 +107,10 @@ export function RichTextEditor({
   const [imageUrl, setImageUrl] = useState('');
   const [imageAlt, setImageAlt] = useState('');
   const [imageCaption, setImageCaption] = useState('');
+  const [imageLinkUrl, setImageLinkUrl] = useState('');
+  const [imageLinkRelMode, setImageLinkRelMode] = useState<LinkRelMode>('nofollow');
+  const [editingExistingImage, setEditingExistingImage] = useState(false);
+  const selectedImageRef = useRef<HTMLImageElement | null>(null);
   const [uploadingImage, setUploadingImage] = useState(false);
   const [unsplashOpen, setUnsplashOpen] = useState(false);
   const [panelError, setPanelError] = useState<string | null>(null);
@@ -382,6 +386,14 @@ export function RichTextEditor({
         setLinkUrl('https://');
         setLinkRelMode('dofollow');
       }
+    } else if (panel === 'image' && !forceOpen) {
+      selectedImageRef.current = null;
+      setEditingExistingImage(false);
+      setImageUrl('');
+      setImageAlt('');
+      setImageCaption('');
+      setImageLinkUrl('');
+      setImageLinkRelMode('nofollow');
     }
     setActivePanel((prev) => (forceOpen ? panel : prev === panel ? null : panel));
   };
@@ -473,6 +485,18 @@ export function RichTextEditor({
     syncHtmlFromDom();
   };
 
+  const resetImagePanel = () => {
+    selectedImageRef.current = null;
+    setEditingExistingImage(false);
+    setImageUrl('');
+    setImageAlt('');
+    setImageCaption('');
+    setImageLinkUrl('');
+    setImageLinkRelMode('nofollow');
+    setPanelError(null);
+    setActivePanel(null);
+  };
+
   const applyImage = (srcVal?: string, altVal?: string, captionVal?: string) => {
     const raw = (srcVal ?? imageUrl).trim();
     const url = /^www\./i.test(raw) ? `https://${raw}` : raw;
@@ -480,15 +504,76 @@ export function RichTextEditor({
       setPanelError('Enter a valid image URL or upload an image file.');
       return;
     }
+
+    const rawLink = imageLinkUrl.trim();
+    const normalizedLink = /^www\./i.test(rawLink) ? `https://${rawLink}` : rawLink;
+    const hasLink = normalizedLink.length > 0;
+    if (hasLink && !normalizedLink.startsWith('#') && !isSafeHttpUrl(normalizedLink)) {
+      setPanelError('Enter a valid link URL (https://..., /path, or #anchor), or leave it blank.');
+      return;
+    }
+
     const safeAlt = (altVal ?? imageAlt ?? 'Editorial photo')
       .trim()
       .replace(/"/g, '&quot;');
-    const cleanCaption = (captionVal ?? imageCaption ?? '')
-      .trim()
+    const cleanCaptionText = (captionVal ?? imageCaption ?? '').trim();
+    const cleanCaptionHtml = cleanCaptionText
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;');
     const responsive = buildResponsiveImageAttrs(url, '(max-width: 768px) 100vw, 760px');
+
+    // Update an existing image clicked inside the editor in place
+    if (
+      !sourceMode &&
+      editingExistingImage &&
+      selectedImageRef.current &&
+      editorRef.current?.contains(selectedImageRef.current)
+    ) {
+      const imgEl = selectedImageRef.current;
+      imgEl.setAttribute('src', responsive.src);
+      if (responsive.srcSet) imgEl.setAttribute('srcset', responsive.srcSet);
+      else imgEl.removeAttribute('srcset');
+      if (responsive.sizes) imgEl.setAttribute('sizes', responsive.sizes);
+      else imgEl.removeAttribute('sizes');
+      imgEl.setAttribute('alt', (altVal ?? imageAlt ?? 'Editorial photo').trim());
+
+      const parentAnchor =
+        imgEl.parentElement?.tagName === 'A' ? (imgEl.parentElement as HTMLAnchorElement) : null;
+      if (hasLink) {
+        if (parentAnchor) {
+          applyAnchorAttributes(parentAnchor, normalizedLink, imageLinkRelMode);
+        } else {
+          const anchor = document.createElement('a');
+          applyAnchorAttributes(anchor, normalizedLink, imageLinkRelMode);
+          imgEl.replaceWith(anchor);
+          anchor.appendChild(imgEl);
+        }
+      } else if (parentAnchor) {
+        parentAnchor.replaceWith(imgEl);
+      }
+
+      const fig = imgEl.closest('figure');
+      if (fig) {
+        const existingCap = fig.querySelector('figcaption');
+        if (cleanCaptionText) {
+          if (existingCap) {
+            existingCap.textContent = cleanCaptionText;
+          } else {
+            const cap = document.createElement('figcaption');
+            cap.textContent = cleanCaptionText;
+            fig.appendChild(cap);
+          }
+        } else if (existingCap) {
+          existingCap.remove();
+        }
+      }
+
+      syncHtmlFromDom();
+      resetImagePanel();
+      return;
+    }
+
     const srcAttr = responsive.src.replace(/"/g, '&quot;');
     const srcSetAttr = responsive.srcSet
       ? ` srcset="${responsive.srcSet.replace(/"/g, '&quot;')}"`
@@ -497,17 +582,49 @@ export function RichTextEditor({
       ? ` sizes="${responsive.sizes.replace(/"/g, '&quot;')}"`
       : '';
     const imgMarkup = `<img src="${srcAttr}"${srcSetAttr}${sizesAttr} alt="${safeAlt}" loading="lazy" decoding="async" />`;
-    if (cleanCaption) {
+
+    let wrappedImgMarkup = imgMarkup;
+    if (hasLink) {
+      const isExternal = /^https?:\/\//i.test(normalizedLink);
+      const safeHref = normalizedLink.replace(/"/g, '&quot;');
+      const relVal = buildRelAttr(imageLinkRelMode, isExternal);
+      const targetAttr = isExternal ? ' target="_blank"' : '';
+      const relAttr = relVal ? ` rel="${relVal}"` : '';
+      wrappedImgMarkup = `<a href="${safeHref}"${targetAttr}${relAttr}>${imgMarkup}</a>`;
+    }
+
+    if (cleanCaptionHtml) {
       insertHtmlAtCursor(
-        `<figure>${imgMarkup}<figcaption>${cleanCaption}</figcaption></figure><p><br></p>`
+        `<figure>${wrappedImgMarkup}<figcaption>${cleanCaptionHtml}</figcaption></figure><p><br></p>`
       );
     } else {
-      insertHtmlAtCursor(`<p>${imgMarkup}</p><p><br></p>`);
+      insertHtmlAtCursor(`<p>${wrappedImgMarkup}</p><p><br></p>`);
     }
-    setImageUrl('');
-    setImageAlt('');
-    setImageCaption('');
-    setActivePanel(null);
+    resetImagePanel();
+  };
+
+  const handleEditorClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (sourceMode) return;
+    const target = e.target as HTMLElement | null;
+    if (target && target.tagName === 'IMG' && editorRef.current?.contains(target)) {
+      const imgEl = target as HTMLImageElement;
+      const parentAnchor =
+        imgEl.parentElement?.tagName === 'A' ? (imgEl.parentElement as HTMLAnchorElement) : null;
+      if (parentAnchor) {
+        e.preventDefault();
+      }
+      const fig = imgEl.closest('figure');
+      const cap = fig?.querySelector('figcaption');
+      selectedImageRef.current = imgEl;
+      setEditingExistingImage(true);
+      setImageUrl(imgEl.getAttribute('src') || '');
+      setImageAlt(imgEl.getAttribute('alt') || '');
+      setImageCaption((cap?.textContent || '').trim());
+      setImageLinkUrl(parentAnchor?.getAttribute('href') || '');
+      setImageLinkRelMode(parentAnchor ? detectLinkRelMode(parentAnchor) : 'nofollow');
+      setPanelError(null);
+      setActivePanel('image');
+    }
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1155,16 +1272,79 @@ export function RichTextEditor({
                 onClick={() => applyImage()}
                 className="px-4 py-1.5 rounded-full bg-[#A56572] text-white text-xs font-medium hover:bg-[#925562] cursor-pointer"
               >
-                Insert
+                {editingExistingImage ? 'Update' : 'Insert'}
               </button>
               <button
                 type="button"
-                onClick={() => setActivePanel(null)}
+                onClick={resetImagePanel}
                 aria-label="Close image bar"
                 className="p-1 text-[#7B736C] hover:text-[#34312F] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
+            </div>
+
+            {/* Optional Clickable Image Link */}
+            <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#EFE8E1]">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#5E5751] shrink-0">
+                <Link2 className="w-3.5 h-3.5 text-[#A56572]" aria-hidden="true" />
+                <span>Clickable link (optional)</span>
+              </span>
+              <input
+                type="text"
+                value={imageLinkUrl}
+                onChange={(e) => {
+                  setImageLinkUrl(e.target.value);
+                  if (panelError) setPanelError(null);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    applyImage();
+                  }
+                }}
+                placeholder="https://... or /reviews/... (leave blank for non-clickable)"
+                aria-label="Optional image link URL"
+                className="px-3.5 py-1.5 bg-white border border-[#DFD5CA] rounded-full text-xs flex-1 min-w-[210px] focus:outline-none focus:border-[#A56572]"
+              />
+              {imageLinkUrl.trim() && (
+                <>
+                  <div
+                    role="group"
+                    aria-label="Image link SEO attribute"
+                    className="inline-flex items-center rounded-full bg-white border border-[#DFD5CA] p-0.5 text-[11px]"
+                  >
+                    {(
+                      [
+                        { id: 'dofollow', label: 'Dofollow' },
+                        { id: 'nofollow', label: 'Nofollow' },
+                        { id: 'sponsored', label: 'Sponsored' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        aria-pressed={imageLinkRelMode === opt.id}
+                        onClick={() => setImageLinkRelMode(opt.id)}
+                        className={`px-2.5 py-1 rounded-full font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                          imageLinkRelMode === opt.id
+                            ? 'bg-[#A56572] text-white'
+                            : 'text-[#5E5751] hover:text-[#34312F]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setImageLinkUrl('')}
+                    className="px-2.5 py-1 rounded-full bg-white border border-[#EED2D2] hover:bg-[#FDF2F2] text-[11px] font-medium text-[#B84A4A] cursor-pointer whitespace-nowrap"
+                  >
+                    Remove Link
+                  </button>
+                </>
+              )}
             </div>
             {mediaItems.length > 0 && (
               <div className="flex items-center gap-2 overflow-x-auto pb-1">
@@ -1524,11 +1704,12 @@ export function RichTextEditor({
           suppressContentEditableWarning
           onInput={syncHtmlFromDom}
           onPaste={handlePaste}
+          onClick={handleEditorClick}
           onBlur={saveSelection}
           onKeyUp={saveSelection}
           onMouseUp={saveSelection}
           aria-label="Article content editor"
-          className="editorial-prose px-7 py-8 sm:px-10 sm:py-10 min-h-[500px] max-w-none focus:outline-none text-[16px] leading-[1.82] text-[#34312F] [&_img]:max-w-md rounded-b-3xl"
+          className="editorial-prose px-7 py-8 sm:px-10 sm:py-10 min-h-[500px] max-w-none focus:outline-none text-[16px] leading-[1.82] text-[#34312F] [&_img]:max-w-md [&_img]:cursor-pointer rounded-b-3xl"
         />
       )}
 
